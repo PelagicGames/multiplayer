@@ -55,7 +55,6 @@ main {
   font-size: 1.1rem;
 }
 
-.collection-label,
 .game-kicker {
   color: var(--muted);
   font-size: 0.75rem;
@@ -64,26 +63,11 @@ main {
   text-transform: uppercase;
 }
 
-.collection-label {
-  margin: 1.75rem 0 0.75rem;
-}
-
 h1 {
-  margin: 0;
+  margin: 1.75rem 0 0;
   font-size: clamp(2.5rem, 7vw, 4.5rem);
   letter-spacing: -0.055em;
   line-height: 1.08;
-}
-
-h1 span {
-  color: var(--green);
-}
-
-.tagline {
-  margin: 1.15rem 0 0;
-  color: var(--muted);
-  font-size: 1.05rem;
-  line-height: 1.65;
 }
 
 .confetti {
@@ -249,11 +233,6 @@ footer {
 
 footer p {
   margin: 0.4rem 0;
-}
-
-.footer-note {
-  font-size: 0.75rem;
-  line-height: 1.6;
 }
 
 @media (max-width: 600px) {
