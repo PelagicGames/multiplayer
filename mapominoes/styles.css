@@ -112,9 +112,9 @@ p {
 }
 
 h1 {
-  margin-bottom: 2px;
+  margin-bottom: 0.5rem;
   font-size: clamp(2.8rem, 8vw, 5.8rem);
-  line-height: 0.95;
+  line-height: 1.1;
   letter-spacing: -0.06em;
 }
 
