@@ -1,0 +1,392 @@
+<!-- Copyright (C) 2026 Pelagic Games -->
+
+# Shared multiplayer networking
+
+The existing [peer-room.js](./peer-room.js) and [peer-ice.js](./peer-ice.js)
+support the games' manual WebRTC connection codes.
+
+The new [signaling-server.js](./signaling-server.js) is a **standalone Socket.IO
+signaling service** with room codes, WebSocket transport and HTTP long-polling
+fallback. **Neither Mapominoes nor Anti-Affinity uses this service yet.**
+
+## Try it locally
+
+Requires Node.js 18.2 or later and npm. For a new checkout:
+
+```sh
+npm --prefix shared ci
+npm --prefix shared run dev
+```
+
+Open <http://127.0.0.1:8766/> in two or more tabs:
+
+1. Choose the same game ID in each tab. The defaults are `mapominoes` and
+   `anti-affinity`.
+2. Create a room in one tab and join its eight-character code in the others.
+3. Wait for "Direct WebRTC data channel opened", then send a direct ping.
+4. Disconnect and reconnect a tab to resume its existing identity, or leave
+   explicitly to revoke its session.
+5. Leave with the creator. Remaining members still own usable room memberships;
+   another tab can join without the creator.
+6. Select "HTTP long-polling only" to test the fallback transport. Attempting to
+   join the same code under a different game ID should fail.
+
+The [diagnostic page](./signaling-demo.html) automatically negotiates a small
+WebRTC mesh. Its ping messages travel directly between browsers, not through
+the signaling service. It has no configured STUN/TURN servers: this is a local
+connectivity test, not a guarantee of connectivity across different networks.
+Resume credentials stay in page memory; refreshing the page requires a new join.
+Peer departures may produce data-channel transport errors in Events without
+closing the room or breaking other members' signaling connections.
+
+Development mode binds only to loopback, generates fresh ephemeral admission
+keys, and exposes a **local-only, unprotected** `/dev/ticket` issuer and demo.
+Never publish it through a reverse proxy or tunnel. It refuses configured
+production admission keys. Stop with Ctrl+C.
+
+The service does not serve the games. For later integration tests, serve the
+repository separately, for example with `python3 -m http.server 8000`, and run
+the signaling service alongside it. Local game origins on port 8000 are allowed
+in development mode.
+
+```sh
+npm --prefix shared test
+```
+
+Tests use real Socket.IO clients over ephemeral loopback ports, with a controlled
+application clock for expiry tests. No external service is needed.
+
+## What the service does and does not relay
+
+It forwards bounded **WebRTC data-channel SDP offers and answers** between
+authenticated members of one game-scoped room. It does not accept arbitrary
+gameplay messages, host game state, store an SDP inbox, or relay media.
+
+**Signaling is not TURN.** Across restrictive NATs/firewalls, WebRTC may still
+need a separately configured TURN server. TURN credentials and access controls
+are a separate deployment concern.
+
+Rooms belong to the server, not a designated creator. Members may negotiate
+connections with any connected member of their room. This makes future game
+host replacement possible, but it does **not** elect an application host or
+recover game state. Each game will still need those rules and recovery logic.
+The demo mesh is not a recommendation for large games' network topology.
+
+All rooms, sessions, limits and consumed-ticket records are **in memory**.
+Restarting the process loses them; clients must create/join fresh rooms.
+
+## Room and session lifecycle
+
+| Setting | Default |
+| --- | --- |
+| Application heartbeat interval | 20 seconds |
+| Session lease without a valid application request | 90 seconds |
+| Room without meaningful activity | 30 minutes |
+| Empty room's reconnect/join grace | 2 minutes |
+| Recipient signal acknowledgement timeout | 5 seconds |
+| Expiry maintenance interval | 1 second |
+
+Clients send acknowledged `heartbeat` requests. Engine.IO also has transport
+ping/pong handling, but those automatic pings **do not renew the application
+lease or room activity**.
+
+Creation, successful new joins, valid signaling requests and explicit `activity`
+requests renew room activity. Heartbeats and resume attempts do not. Future
+games should report real lobby/game interactions through `activity`, not send it
+on an automatic timer.
+
+Disconnected members retain their identity for the remainder of their session
+lease. Resuming replaces an older connection for that identity. When no members
+are connected, the room enters its two-minute grace period. The **90-second
+session lease still limits identity resumption**; after it expires, a new
+authorized join can use the code while the room remains available.
+
+Explicit `leave` revokes that member's session immediately. The room remains
+available to other members, or enters empty-room grace. Session/room cleanup
+runs periodically; admission also checks expiry, and expired rooms cannot be
+revived by a late activity request.
+
+## Preventing unauthorized third-party use
+
+**An Origin/CORS allowlist is not authentication.** It discourages unwanted
+browser pages, but a native client can omit or forge Origin. Likewise, a secret
+embedded in a public static game is not secret.
+
+The chosen policy is **IP-based limits, monitoring and an operator-maintained
+blocklist, without CAPTCHA or accounts**. Per-user identity is deferred.
+People sharing a public IP share its allowance; changing IPs can evade an
+IP-based ban. This bounds anonymous use rather than proving which browser code
+someone is running.
+
+Production admission therefore requires a short-lived, **single-use,
+game-scoped HMAC-signed JWT ticket**:
+
+1. A trusted backend authenticates or otherwise authorizes the player and
+   requested game/action. For anonymous admission, apply the block policy and
+   issuer-side request quotas; no login or CAPTCHA is required.
+2. That backend issues a `create` ticket or a `join` ticket bound to a specific
+   game ID and room code, normally valid for 120 seconds.
+3. The browser sends the ticket in Socket.IO's `auth` object, not a URL.
+4. The signaling service verifies the signature/scope/expiry and consumes it
+   once. It returns a private bearer resume token for that membership.
+
+**There is deliberately no production ticket-minting endpoint here.** An
+anonymous public issuer must have its own issuance limits and block policy.
+The issuer is future trusted-backend work, not something the browser or this
+localhost demo can safely provide for production. The signaling service also
+enforces its own admission and traffic limits. Fully anonymous public games
+cannot prove that a client is your original website.
+
+The issuer can use [signaling-auth.js](./signaling-auth.js). For example, inside
+an already-protected backend endpoint, **after** authorization:
+
+```js
+const { createAdmissionTicket } = require("./shared/signaling-auth.js");
+const keys = JSON.parse(process.env.SIGNAL_ADMISSION_KEYS);
+
+// These values must come from your server's authorization decision, not unchecked input.
+const ticket = createAdmissionTicket({
+  key: keys[authorizedGameId],
+  gameId: authorizedGameId,
+  action: authorizedAction,       // "create" or "join"
+  roomCode: authorizedRoomCode,   // undefined for create
+  ttlSeconds: 120
+});
+```
+
+Each game's signing key must contain at least 32 bytes; generate a fresh random
+key, do not use a human password. Store keys in a secret manager or protected
+server environment, share them only with the trusted issuer, and never commit
+them or put them in a browser bundle. Rotate a compromised key and restart the
+service to discard its existing sessions.
+
+Resume tokens are bearer credentials scoped to one room/game. Keep them private;
+sharing a room code is not the same as sharing a session token. Tickets/resume
+tokens are not included in public membership broadcasts or rejection logs.
+Do not enable proxy/application logging of authentication bodies or raw SDP.
+
+### Abuse limits and isolation
+
+| Scope | Default limits |
+| --- | --- |
+| Global | 100 rooms, 1,000 sessions, 2,000 Socket.IO transport connections; 1,200 connection attempts and 6,000 application messages per minute |
+| Each game | 50 rooms, 500 sessions, 3,000 application messages per minute |
+| Each IP, across games | 5 created rooms, 20 leased sessions, 40 transport connections; 60 connection attempts and 600 application messages per minute |
+| Each room/session | 256 sessions per room; 120 application messages per session per minute |
+
+Development ticket requests also consume the IP and global connection-attempt
+allowances. Message budgets include malformed payloads, missing acknowledgements
+and unknown events from admitted sessions. Limits use one-minute windows.
+
+Disconnected session leases still count toward session limits. Room quotas stay
+charged to their **creator's IP until expiry**, even after the creator leaves,
+so creating/leaving rooms cannot evade the quota. This is accounting, not room
+ownership: other members can still use the room. A resumed session moving to a
+different IP must fit that IP's session quota.
+
+SDP is limited to 50,000 bytes, transport payloads to 64 KiB, and outstanding
+signal deliveries to 128 globally/eight per recipient. Admission replay records
+and tracked IPs are capped at 10,000 entries each. Saturated limits return errors,
+not unbounded queues. A room code is random, not an authorization credential.
+
+One service is reasonable for games under the same owner/trust boundary.
+Game-specific keys, room namespaces and quotas provide logical isolation, **not
+CPU/process isolation or protection from all denial-of-service attacks**.
+Global limits can still be exhausted by other authorized games. Use external
+edge rate limits, monitoring, issuer policy and appropriate global/per-game
+budgets. For stronger isolation, run separate containers/services with distinct
+keys, resource limits and OS identities, even on the same VM. A public TURN
+service needs its own limits as well.
+
+### Local blocklist and ad hoc revocation
+
+Create a private JSON file **outside the repository/static web root**, for example:
+
+```json
+{
+  "blockedIps": ["192.0.2.45", "2001:db8::123"],
+  "blockedGames": []
+}
+```
+
+These are documentation-only example addresses. Use actual offending source
+IPs from your private logs when operating the service. Entries are exact IP
+addresses, not CIDR ranges; equivalent IPv6 spellings and IPv4-mapped IPv6
+addresses are normalized. `blockedGames` accepts configured game IDs.
+
+Set `SIGNAL_BLOCKLIST_FILE` to the file's absolute path before starting:
+
+```sh
+SIGNAL_BLOCKLIST_FILE=/absolute/private/path/blocklist.json npm --prefix shared run dev
+```
+
+Use `start`, not `dev`, for production with the other required settings.
+Only trusted operators should be able to edit the file. Put it on persistent
+storage if blocks must survive redeployment.
+
+The server reloads it every **five seconds** by default, without restarting:
+
+- Adding an IP denies new connections and revokes its connected **and leased**
+  signaling sessions, invalidating their resume tokens.
+- Other members on unblocked IPs keep their rooms.
+- Adding a game ID disables that entire game and removes its existing rooms.
+- Removing a block allows fresh admission again; it does not restore revoked
+  sessions or deleted rooms.
+
+To unblock everyone, write `{}` or empty arrays; do not delete the file.
+Prefer saving through a temporary file followed by an atomic replacement.
+The file must be valid JSON, use only the two supported fields and be at most
+64 KiB. An invalid/missing file prevents startup. A bad later edit retains the
+last valid policy and logs the failure; restoring valid content logs recovery.
+With no configured file, the blocklist starts empty.
+
+These blocks revoke **signaling access**, not a person's identity. An IP change
+can evade them, and shared-IP bans affect everyone on that network. The service
+cannot forcibly close already-established direct WebRTC connections in an
+uncooperative client. Later game integration will need application-level peer
+removal if that is also required.
+
+### Monitoring
+
+Every **60 seconds**, `Signaling usage` logs a JSON snapshot containing:
+
+- Global and per-game room/session counts, connected sessions and transports.
+- Message/connection-window counts, pending deliveries and delivered signals.
+- Cumulative rejection counts by code, revoked sessions and reload failures.
+- Up to 20 busy source IPs with recent usage/rejections and current resource counts.
+- Blocklist load time and any current reload error.
+
+Request warnings identify the source IP, configured game when known, rejection
+code and reason. By default, only the first 60 warnings per minute are logged,
+followed by a summary notice. Suppressed warnings still contribute to rejection
+totals. Requests receive
+failure responses; unexpected server errors are logged separately.
+
+Logs contain operational IP addresses: keep them private, apply retention limits,
+and do not publish them with the static games. Tickets, resume tokens and raw
+SDP are not logged. There is **no public metrics or admin HTTP endpoint**.
+Trusted in-process callers can use the exported factory's `getMetrics()`.
+Custom loggers must provide `info`, `warn` and `error` methods.
+
+## Deployment
+
+Install with `npm --prefix shared ci --omit=dev`, configure the environment,
+then run `npm --prefix shared start` under your host's process manager.
+Production refuses to start without game keys and an explicit origin list.
+Use a currently supported Node.js LTS release in production.
+
+| Environment variable | Meaning/default |
+| --- | --- |
+| `SIGNAL_ADMISSION_KEYS` | Required production JSON object: game ID to private signing-key string |
+| `SIGNAL_ALLOWED_ORIGINS` | Required production comma-separated exact origins; HTTPS, except loopback HTTP |
+| `HOST` | Bind address, default `127.0.0.1`; managed hosts may require `0.0.0.0` |
+| `PORT` | Listener port, default `8766`; use the host-assigned port on managed services |
+| `SIGNAL_TRUSTED_PROXY_IPS` | Optional comma-separated exact proxy IPs; empty by default |
+| `SIGNAL_BLOCKLIST_FILE` | Optional private JSON file; reloads without restarting |
+| `SIGNAL_BLOCKLIST_RELOAD_MS` | `5000` |
+| `SIGNAL_MONITOR_MS` | `60000` |
+| `SIGNAL_REJECTION_LOGS_PER_MINUTE` | `60` |
+| `SIGNAL_GAMES` | Development-only game IDs; default `mapominoes,anti-affinity` |
+| `SIGNAL_HEARTBEAT_MS` | `20000` |
+| `SIGNAL_SESSION_TIMEOUT_MS` | `90000`; must exceed heartbeat interval |
+| `SIGNAL_ROOM_IDLE_MS` | `1800000` |
+| `SIGNAL_EMPTY_GRACE_MS` | `120000` |
+| `SIGNAL_MAX_ROOMS` / `SIGNAL_MAX_ROOMS_PER_GAME` | `100` / `50` |
+| `SIGNAL_MAX_PEERS` / `SIGNAL_MAX_PEERS_PER_GAME` | `1000` / `500` |
+| `SIGNAL_MAX_ROOMS_PER_IP` / `SIGNAL_MAX_PEERS_PER_IP` | `5` / `20` |
+| `SIGNAL_MAX_CONNECTIONS` / `SIGNAL_MAX_CONNECTIONS_PER_IP` | `2000` / `40` Socket.IO transports |
+| `SIGNAL_HANDSHAKES_PER_MINUTE` | `60` per IP |
+| `SIGNAL_GLOBAL_HANDSHAKES_PER_MINUTE` | `1200` |
+| `SIGNAL_MESSAGES_PER_MINUTE` | `120` per session |
+| `SIGNAL_MESSAGES_PER_IP_PER_MINUTE` | `600` |
+| `SIGNAL_MESSAGES_PER_GAME_PER_MINUTE` | `3000` |
+| `SIGNAL_GLOBAL_MESSAGES_PER_MINUTE` | `6000` |
+
+Game IDs match `[a-z][a-z0-9-]{0,63}`. The server reads process environment; it
+does not automatically load `.env` files. Other limits can be supplied to the
+exported `createSignalingServer` factory.
+Environment/limit changes require a restart; blocklist content changes do not.
+
+For a VM, keep the Node listener private and terminate HTTPS at a reverse proxy.
+Forward both WebSocket upgrade requests and long-polling traffic on
+`/socket.io/`; set proxy idle timeouts comfortably above the heartbeat/ping
+window. Restrict direct access with firewall rules. `GET /healthz` is the
+non-sensitive readiness endpoint; production serves no game files or demo.
+
+Forwarded IP headers are ignored by default. Trust only explicit proxy IPs and
+ensure that proxy sanitizes/sets forwarding headers. Do not trust all addresses.
+If a managed host cannot supply a stable trusted-proxy boundary, leave this
+unset and apply accurate client-IP rate limits at its trusted edge; the service
+will otherwise rate-limit the proxy address, potentially grouping many players.
+The same trusted source-IP calculation is used for quotas, blocks and monitoring.
+Tune IP budgets for expected shared networks; do not mistake one IP for one user.
+
+Azure App Service or a VM can run the Node process; configure application secrets,
+the port/bind address, HTTPS and WebSocket support as appropriate to the hosting
+mode. Heroku is still available and supports WebSockets; a Node-hosting service
+must support persistent connections, not merely short-lived request functions.
+Place this package at the deployment root or configure its build/start directory.
+Some free/serverless tiers sleep, restart, or limit connection durations: that
+will lose these in-memory rooms, so check the provider's current offering.
+
+Start with **one instance**. Multiple instances require sticky routing for
+Socket.IO polling, a suitable shared Socket.IO adapter **and shared application
+room/session/replay/rate-limit state**. Installing a Redis adapter alone does not
+make these in-memory maps shared or persistent.
+
+## Protocol for later integration
+
+Use Socket.IO 4.x, default namespace and `/socket.io/` path. Register handlers
+before connecting (`autoConnect: false`). Handshake `auth`:
+
+```js
+{ gameId, action: "create", ticket }
+{ gameId, action: "join", roomCode, ticket }
+{ gameId, action: "resume", roomCode, resumeToken }
+```
+
+Room codes are uppercase. After admission, `welcome` contains `gameId`, `code`,
+`peerId`, the private `resumeToken`, `heartbeatMs`, `sessionTimeoutMs`, and the
+public room fields. Set subsequent reconnect authentication to `resume`, rather
+than reusing a consumed ticket. If the lease expired or the server restarted,
+obtain a new admission ticket.
+
+`room` broadcasts contain `{ gameId, code, peers: [{ id, connected }],
+idleExpiresAt, emptyExpiresAt }`. `session-ended` contains `{ reason }`.
+Socket.IO handshake `connect_error` includes `error.data.code` for application
+admission failures, including a blocked game. Transport/Origin/IP-block and
+transport-capacity failures may instead be generic connection errors.
+
+All application requests need an acknowledgement callback, for example
+`socket.timeout(8000).emitWithAck("heartbeat", {})`. Successful replies contain
+`{ ok: true }`; failures contain `{ ok: false, code, error }`. Missing callbacks
+produce `request-error`. Unknown events are rejected, not forwarded.
+
+| Request | Payload | Additional successful reply fields |
+| --- | --- | --- |
+| `heartbeat` | `{}` | `leaseExpiresAt` |
+| `activity` | `{}` | `idleExpiresAt` |
+| `leave` | `{}` | None; disconnect after the reply |
+| `signal` | `{ to, negotiationId, description: { type, sdp } }` | None |
+
+Signal descriptions must be complete, non-trickle `offer` or `answer` SDP with
+an application m-line. Negotiation IDs are 1-80 ASCII letters, digits, `_` or `-`.
+The server supplies authenticated `from` and forwards only the description and
+negotiation ID to the connected recipient. The recipient must acknowledge
+`{ ok: true }`; sender success means **received for handling**, not that WebRTC
+finished connecting.
+
+Delivery is not durable or exactly-once. Clients must handle duplicate/stale
+negotiations, delivery errors and disconnects; restart negotiation when needed.
+Do not rely on Socket.IO replaying a missed SDP message. The diagnostic page
+shows one simple pattern, not a production game-recovery implementation.
+
+## References and acknowledgements
+
+- [Socket.IO: transports and operation](https://socket.io/docs/v4/how-it-works/)
+- [Socket.IO: multiple nodes, polling and sticky sessions](https://socket.io/docs/v4/using-multiple-nodes/)
+- [Heroku WebSocket support](https://devcenter.heroku.com/articles/websockets)
+- [Azure App Service configuration](https://learn.microsoft.com/en-us/azure/app-service/configure-common)
+
+GitHub Copilot assisted with implementation, documentation and testing.
+The repository [license](../LICENSE.md) applies.

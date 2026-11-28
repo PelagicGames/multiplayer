@@ -1,0 +1,267 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signaling server local test</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 1.5rem; color: #403c4c; background: #f5f0fa; font: 1rem/1.6 "Trebuchet MS", sans-serif; }
+    main { max-width: 48rem; margin: auto; }
+    section { padding: 1.25rem; margin: 1rem 0; border: 1px solid #d5cbdc; border-radius: 1rem; background: #fffdf9; }
+    h1 { line-height: 1.2; }
+    label { display: block; font-weight: bold; }
+    input, select, button { font: inherit; min-height: 44px; padding: 0.6rem; border: 1px solid #9988ac; border-radius: 0.5rem; }
+    input, select { width: 100%; margin: 0.3rem 0 1rem; }
+    button { cursor: pointer; background: #e8ddef; color: #403c4c; margin: 0.2rem; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    :focus-visible { outline: 3px solid #315ea0; outline-offset: 3px; }
+    #code { font: bold 2rem monospace; letter-spacing: 0.1em; overflow-wrap: anywhere; }
+    #error { padding: 1rem; background: #fce6e1; color: #742b25; border-radius: 0.5rem; }
+    #events { max-height: 18rem; overflow: auto; padding-left: 1.5rem; }
+    .muted { color: #686172; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Signaling server local test</h1>
+    <p>Open this page in two or more tabs. Create a room, then join it by code.
+      This tests signaling and direct WebRTC connections, not either game.</p>
+    <p id="error" role="alert" hidden></p>
+    <section>
+      <label for="game-id">Game ID</label>
+      <input id="game-id" value="anti-affinity" maxlength="64" pattern="[a-z][a-z0-9\-]*">
+      <label for="room-code">Room code (for joining)</label>
+      <input id="room-code" maxlength="8" autocomplete="off">
+      <label for="transport">Transport</label>
+      <select id="transport">
+        <option value="auto">Automatic: polling, then WebSocket upgrade</option>
+        <option value="websocket">WebSocket only</option>
+        <option value="polling">HTTP long-polling only</option>
+      </select>
+      <button id="create" type="button">Create room</button>
+      <button id="join" type="button">Join by code</button>
+    </section>
+    <section>
+      <p id="status" role="status">Not connected.</p>
+      <p>Room: <strong id="code">&#8212;</strong></p>
+      <p id="transport-status"></p>
+      <p id="expiry" class="muted"></p>
+      <ul id="peers" aria-label="Room members"></ul>
+      <button id="activity" type="button" disabled>Report meaningful activity</button>
+      <button id="ping" type="button" disabled>Send direct WebRTC ping</button>
+      <button id="disconnect" type="button" disabled>Disconnect, keep session briefly</button>
+      <button id="resume" type="button" disabled>Reconnect same session</button>
+      <button id="leave" type="button" disabled>Leave room</button>
+    </section>
+    <section>
+      <h2>Events</h2>
+      <ol id="events" aria-live="polite"></ol>
+      <p class="muted">Heartbeats keep your session connected but do not count as meaningful
+        activity. Room expiry is independent of the original creator. The service
+        relays SDP only; the ping messages travel directly between browsers.</p>
+    </section>
+  </main>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/peer-ice.js"></script>
+  <script>
+    // Development-only client. Admission keys and resume tokens are never displayed.
+    (() => {
+      "use strict";
+      const $ = (id) => document.getElementById(id);
+      let socket = null;
+      let session = null;
+      let heartbeat = null;
+      let members = [];
+      const connections = new Map();
+
+      function log(message) {
+        const item = document.createElement("li");
+        item.textContent = message;
+        $("events").append(item);
+        if ($("events").children.length > 100) $("events").firstChild.remove();
+      }
+      function error(cause) {
+        $("error").textContent = cause.message;
+        $("error").hidden = false;
+        console.error("Signaling demo:", cause);
+      }
+      async function run(action) {
+        $("error").hidden = true;
+        try { await action(); } catch (cause) { error(cause); }
+      }
+      function controls() {
+        const connected = Boolean(socket?.connected && session);
+        for (const id of ["activity", "ping", "disconnect", "leave"]) $(id).disabled = !connected;
+        $("resume").disabled = !session || connected;
+        $("create").disabled = connected;
+        $("join").disabled = connected;
+      }
+      function closeConnections() {
+        connections.forEach(({ connection }) => connection.close());
+        connections.clear();
+      }
+      async function send(event, payload = {}) {
+        if (!socket?.connected) throw new Error("Connect to a room first.");
+        const result = await socket.timeout(8000).emitWithAck(event, payload);
+        if (!result.ok) throw new Error(`${result.code}: ${result.error}`);
+        return result;
+      }
+      function attach(connection, channel) {
+        channel.addEventListener("open", () => log("Direct WebRTC data channel opened."));
+        channel.addEventListener("message", ({ data }) => log(`Direct WebRTC message: ${String(data).slice(0, 100)}`));
+        channel.addEventListener("error", (event) => {
+          // Peer departures can abort SCTP before membership updates arrive; this is not a room failure.
+          if (connection.connectionState !== "closed") {
+            log(`Data-channel transport error: ${event.error?.message || "The channel closed unexpectedly."}`);
+          }
+        });
+        connection.addEventListener("connectionstatechange", () => {
+          if (connection.connectionState === "failed") error(new Error("WebRTC failed. Disconnect and reconnect the demo."));
+        });
+      }
+      async function offer(peerId) {
+        if (connections.has(peerId)) return;
+        const connection = new RTCPeerConnection();
+        const channel = connection.createDataChannel("signaling-demo");
+        const entry = { connection, channel, negotiationId: crypto.randomUUID() };
+        connections.set(peerId, entry);
+        attach(connection, channel);
+        try {
+          await connection.setLocalDescription(await connection.createOffer());
+          await window.PeerIce.waitForIce(connection);
+          await send("signal", { to: peerId, negotiationId: entry.negotiationId,
+            description: connection.localDescription.toJSON() });
+          log(`Offer delivered to ${peerId.slice(0, 8)}.`);
+        } catch (cause) {
+          connection.close();
+          if (connections.get(peerId) === entry) connections.delete(peerId);
+          throw cause;
+        }
+      }
+      async function receiveSignal(message) {
+        log(`Received ${message.description.type} from ${message.from.slice(0, 8)}.`);
+        if (message.description.type === "answer") {
+          const entry = connections.get(message.from);
+          if (!entry || entry.negotiationId !== message.negotiationId) throw new Error("Unexpected negotiation answer.");
+          if (entry.connection.remoteDescription?.sdp !== message.description.sdp) {
+            await entry.connection.setRemoteDescription(message.description);
+          }
+          return;
+        }
+        const existing = connections.get(message.from);
+        if (existing?.negotiationId === message.negotiationId && existing.connection.localDescription?.type === "answer") {
+          await send("signal", { to: message.from, negotiationId: message.negotiationId,
+            description: existing.connection.localDescription.toJSON() });
+          return;
+        }
+        existing?.connection.close();
+        const connection = new RTCPeerConnection();
+        const entry = { connection, channel: null, negotiationId: message.negotiationId };
+        connections.set(message.from, entry);
+        connection.addEventListener("datachannel", ({ channel }) => {
+          entry.channel = channel;
+          attach(connection, channel);
+        }, { once: true });
+        await connection.setRemoteDescription(message.description);
+        await connection.setLocalDescription(await connection.createAnswer());
+        await window.PeerIce.waitForIce(connection);
+        await send("signal", { to: message.from, negotiationId: message.negotiationId,
+          description: connection.localDescription.toJSON() });
+      }
+      function renderRoom(room) {
+        members = room.peers;
+        $("code").textContent = room.code;
+        $("expiry").textContent = `Room inactivity deadline: ${new Date(room.idleExpiresAt).toLocaleTimeString()}`;
+        $("peers").replaceChildren();
+        for (const peer of members) {
+          const item = document.createElement("li");
+          item.textContent = `${peer.id.slice(0, 8)}${peer.id === session?.peerId ? " (you)" : ""}: ${peer.connected ? "connected" : "disconnected"}`;
+          $("peers").append(item);
+        }
+        for (const [id, entry] of connections) {
+          if (!members.some((peer) => peer.id === id && peer.connected)) {
+            entry.connection.close();
+            connections.delete(id);
+          }
+        }
+        // One deterministic offerer per pair prevents simultaneous-offer glare in this demo mesh.
+        if (session && socket.connected) members.filter((peer) => peer.connected && session.peerId < peer.id)
+          .forEach((peer) => run(() => offer(peer.id)));
+      }
+      function setup(auth) {
+        socket?.disconnect();
+        clearInterval(heartbeat);
+        closeConnections();
+        const choice = $("transport").value;
+        socket = io({ autoConnect: false, auth, transports: choice === "auto" ? ["polling", "websocket"] : [choice] });
+        socket.on("welcome", (welcome) => {
+          session = { gameId: welcome.gameId, roomCode: welcome.code,
+            peerId: welcome.peerId, resumeToken: welcome.resumeToken };
+          socket.auth = { action: "resume", gameId: session.gameId,
+            roomCode: session.roomCode, resumeToken: session.resumeToken };
+          $("status").textContent = "Connected.";
+          log(`Joined ${welcome.gameId} room ${welcome.code}.`);
+          clearInterval(heartbeat);
+          heartbeat = setInterval(() => run(() => send("heartbeat")), welcome.heartbeatMs);
+          renderRoom(welcome);
+          controls();
+        });
+        socket.on("connect", () => {
+          const update = () => { $("transport-status").textContent = `Transport: ${socket.io.engine.transport.name}`; };
+          update();
+          socket.io.engine.on("upgrade", update);
+        });
+        socket.on("room", renderRoom);
+        socket.on("signal", (message, acknowledge) => {
+          acknowledge({ ok: true }); // Receipt acknowledgement; RTC processing is asynchronous.
+          run(() => receiveSignal(message));
+        });
+        socket.on("session-ended", ({ reason }) => {
+          session = null;
+          error(new Error(reason));
+          controls();
+        });
+        socket.on("request-error", (result) => error(new Error(result.error)));
+        socket.on("connect_error", (cause) => { error(cause); $("status").textContent = "Connection failed."; controls(); });
+        socket.on("disconnect", (reason) => {
+          clearInterval(heartbeat);
+          closeConnections();
+          $("status").textContent = `Disconnected (${reason}).`;
+          controls();
+        });
+        socket.connect();
+      }
+      async function connect(action) {
+        const gameId = $("game-id").value.trim();
+        const roomCode = action === "join" ? $("room-code").value.trim().toUpperCase() : undefined;
+        const response = await fetch("/dev/ticket", { method: "POST",
+          headers: { "Content-Type": "application/json" }, body: JSON.stringify({ gameId, action, roomCode }) });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error);
+        session = null;
+        setup({ gameId, action, ...(roomCode ? { roomCode } : {}), ticket: result.ticket });
+      }
+      $("create").addEventListener("click", () => run(() => connect("create")));
+      $("join").addEventListener("click", () => run(() => connect("join")));
+      $("activity").addEventListener("click", () => run(async () => {
+        await send("activity"); log("Meaningful activity reported.");
+      }));
+      $("disconnect").addEventListener("click", () => socket.disconnect());
+      $("resume").addEventListener("click", () => socket.connect());
+      $("leave").addEventListener("click", () => run(async () => {
+        await send("leave"); session = null; socket.disconnect(); controls(); log("Left the room.");
+      }));
+      $("ping").addEventListener("click", () => run(async () => {
+        const open = [...connections.values()].filter((entry) => entry.channel?.readyState === "open");
+        if (!open.length) throw new Error("No direct channels are open. Wait for negotiation, or disconnect and reconnect.");
+        open.forEach((entry) => entry.channel.send("Hello from the local test page!"));
+        await send("activity");
+      }));
+      window.addEventListener("pagehide", () => { clearInterval(heartbeat); socket?.disconnect(); closeConnections(); });
+    })();
+  </script>
+</body>
+</html>
