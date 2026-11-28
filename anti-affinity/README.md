@@ -9,6 +9,13 @@ from the other players and keep the highest score.
 There is no configured player maximum. The host needs one WebRTC connection per
 guest, so device resources and network conditions impose practical limits.
 
+The pastel theme uses text-free emoji scenes about unusual preferences:
+pineapple/mushroom pizza, chilli ice cream, pet snakes and rainy-day holidays.
+Decorations sit beside the game on wide displays and form a compact header
+strip on smaller screens. They are hidden from assistive technology and do not
+alter the rules or question choices. See [visual attribution](./ATTRIBUTION.md#emoji-illustrations)
+for the locally hosted Twemoji graphics and their license.
+
 ## Rules
 
 - Each new game starts everyone on **4N points**, where N is the starting

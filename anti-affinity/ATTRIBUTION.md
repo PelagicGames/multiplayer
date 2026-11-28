@@ -1,10 +1,10 @@
 <!-- Copyright (C) 2026 Pelagic Games -->
 
-# Question topics and attribution
+# Question topics and visual attribution
 
 The 200 prompts and their option lists were written for Anti-Affinity.
 They are not a copied quiz bank, and no survey answers, vote counts, forum
-comments, illustrations, or other game assets are reproduced.
+comments, or illustrations from those question sources are reproduced.
 
 Public quiz and discussion pages consulted for familiar preference topics:
 
@@ -27,3 +27,19 @@ the subjects of opinions; this game is not endorsed by their owners.
 
 The manual connection codec is shared with Mapominoes. Both games use the
 same repository [license](../LICENSE.md).
+
+## Emoji illustrations
+
+The decorative choice scenes in Anti-Affinity and its multiplayer catalogue
+card use [Twemoji 14.0.2](https://github.com/twitter/twemoji/tree/v14.0.2)
+graphics by Twitter, Inc. and other contributors, licensed under
+[Creative Commons Attribution 4.0 International](https://creativecommons.org/licenses/by/4.0/).
+The graphics' [full license](./assets/twemoji/LICENSE-GRAPHICS) is included
+alongside the locally hosted [SVG assets](./assets/twemoji/).
+
+The angry face (`1f621.svg`) and dog (`1f415.svg`) were copied from
+Grammatico's existing Twemoji assets. The remaining SVGs were downloaded
+from that same upstream release. SVG files are unchanged from those sources;
+CSS scales, rotates and combines them into original, text-free scenes.
+These graphics retain their CC BY 4.0 license, separate from the game's code
+license. No Twemoji JavaScript or runtime CDN requests are needed.
