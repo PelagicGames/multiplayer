@@ -109,6 +109,42 @@ h1 {
   transition: transform 160ms ease, box-shadow 160ms ease;
 }
 
+nav { display: grid; gap: 1.75rem; }
+
+.game-art.affinity-art { background-color: #e9e1f2; }
+.herd-icons { display: flex; gap: 0.75rem; align-items: end; margin: 2rem 0; }
+.herd-piece {
+  position: relative;
+  width: clamp(2.75rem, 6vw, 4rem);
+  height: 5rem;
+  border: 2px solid #648b73;
+  border-radius: 45% 45% 30% 30%;
+  background: #b6d2bd;
+  transform: rotate(-6deg);
+}
+.herd-piece::before {
+  position: absolute;
+  top: 1.8rem;
+  left: 0.6rem;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #403c4c;
+  box-shadow: 1.2rem 0 #403c4c;
+  content: "";
+}
+.herd-piece::after {
+  position: absolute;
+  top: 2.5rem;
+  left: 1rem;
+  width: 0.8rem;
+  height: 0.4rem;
+  border-bottom: 2px solid #403c4c;
+  border-radius: 50%;
+  content: "";
+}
+.herd-piece.different { height: 5.5rem; margin-left: 0.4rem; border-color: #87709f; background: #c7b5df; transform: rotate(9deg); }
+
 .game-card:hover {
   transform: translateY(-3px);
   box-shadow: 0 10px 0 #e5ddcf, 0 22px 40px #5d66541f;

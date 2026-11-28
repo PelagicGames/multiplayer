@@ -142,6 +142,10 @@ finding no candidates within 20 seconds is an error. Without a TURN relay,
 players behind symmetric or carrier-grade NAT (common on mobile data) may
 still be unable to connect to each other.
 
+The bounded ICE-gathering helper is shared with Anti-Affinity in
+[peer-ice.js](../shared/peer-ice.js). Keep that shared directory alongside
+Mapominoes when serving or deploying this repository.
+
 Start the room-code server from the repository root:
 
 ```sh

@@ -1,0 +1,176 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f0fa">
+  <meta name="description" content="An online preference game where matching the crowd costs points.">
+  <title>Anti-Affinity | Pelagic Games</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main>
+    <header>
+      <a href="../index.html" class="back-link">&#8592; All games</a>
+      <h1>Anti-Affinity</h1>
+      <p class="tagline">Choose apart. Stay ahead.</p>
+    </header>
+    <p id="error" role="alert" hidden></p>
+
+    <section class="panel" id="menu-screen" aria-labelledby="menu-title">
+      <h2 id="menu-title">Play together, think differently</h2>
+      <p>Everyone sees the same question and options. Matching another player costs
+        a point for each person you match. Try to keep the highest score.</p>
+      <div class="actions">
+        <button id="host-menu" type="button">Host a game</button>
+        <button id="join-menu" class="secondary" type="button">Join a game</button>
+      </div>
+      <p class="muted">3 or more players, each on their own device. No configured player
+        limit. Manual WebRTC codes; some restricted networks cannot connect.
+        Keep this tab open. No accounts or game server.</p>
+    </section>
+
+    <section class="panel" id="host-screen" hidden aria-labelledby="host-title">
+      <button class="menu-back secondary" type="button">&#8592; Back</button>
+      <h2 id="host-title">Create a lobby</h2>
+      <form id="host-form">
+        <label for="host-name">Your name</label>
+        <input id="host-name" maxlength="40" required autocomplete="name">
+        <label for="host-seconds">Round timer</label>
+        <select id="host-seconds">
+          <option value="5">5 seconds</option><option value="10">10 seconds</option>
+          <option value="15" selected>15 seconds</option><option value="30">30 seconds</option>
+          <option value="45">45 seconds</option><option value="60">60 seconds</option>
+        </select>
+        <button type="submit">Create lobby</button>
+      </form>
+    </section>
+
+    <section class="panel" id="join-screen" hidden aria-labelledby="join-title">
+      <button class="menu-back secondary" type="button">&#8592; Back</button>
+      <h2 id="join-title">Join or reconnect</h2>
+      <form id="join-form">
+        <label for="guest-name">Your name</label>
+        <input id="guest-name" maxlength="40" required autocomplete="name">
+        <label for="invite-input">Invite code from the host</label>
+        <textarea id="invite-input" rows="4" required spellcheck="false"></textarea>
+        <button type="submit">Create answer code</button>
+      </form>
+      <div id="answer-area" hidden>
+        <label for="answer-output">Send this answer code back to the host</label>
+        <textarea id="answer-output" rows="4" readonly spellcheck="false"></textarea>
+        <button class="secondary" data-copy="answer-output" type="button">Copy answer</button>
+        <p class="muted" role="status">Waiting for the host to accept your answer…</p>
+      </div>
+    </section>
+
+    <section id="question-screen" hidden aria-labelledby="question-title">
+      <div class="toolbar">
+        <p id="round-label" class="eyebrow"></p>
+        <span id="timer" aria-label="Seconds remaining" aria-live="off"></span>
+      </div>
+      <div class="panel">
+        <h2 id="question-title"></h2>
+        <p class="muted">Pick what you think others won't. Your choice stays private until the reveal.</p>
+        <form id="answer-form">
+          <fieldset id="options"><legend class="sr-only">Choose an answer</legend></fieldset>
+          <button id="lock-answer" type="submit" disabled>Lock answer</button>
+        </form>
+        <p id="answer-status" role="status"></p>
+      </div>
+      <ol id="live-scores" class="players" aria-label="Current scores"></ol>
+      <button class="leave secondary" type="button">Leave game</button>
+    </section>
+
+    <!-- Final rankings and the next-game lobby share this screen and these connections. -->
+    <section class="panel" id="room-screen" hidden aria-labelledby="room-title">
+      <p class="eyebrow" id="room-label">Lobby</p>
+      <h2 id="room-title">Players</h2>
+      <p id="room-summary" role="status"></p>
+      <div id="results" hidden>
+        <h3 id="result-question"></h3>
+        <ul id="option-results" class="results"></ul>
+        <ol id="rankings" class="players" aria-label="Ranked scores"></ol>
+      </div>
+      <button id="next-round" type="button" hidden>Next round</button>
+      <div id="lobby-tools">
+        <h3 id="roster-title">Who's here?</h3>
+        <ul id="roster" class="players" aria-labelledby="roster-title"></ul>
+        <div id="host-tools" hidden>
+          <label for="lobby-seconds">Next game round timer</label>
+          <select id="lobby-seconds">
+            <option value="5">5 seconds</option><option value="10">10 seconds</option>
+            <option value="15" selected>15 seconds</option><option value="30">30 seconds</option>
+            <option value="45">45 seconds</option><option value="60">60 seconds</option>
+          </select>
+          <div class="actions">
+            <button id="start-game" type="button" disabled>Start game</button>
+            <button id="create-invite" class="secondary" type="button">Create player invite</button>
+          </div>
+          <div id="invite-area" hidden>
+            <label for="invite-output">Send this invite to one player</label>
+            <textarea id="invite-output" rows="4" readonly spellcheck="false"></textarea>
+            <button class="secondary" data-copy="invite-output" type="button">Copy invite</button>
+            <label for="answer-input">Their answer code</label>
+            <textarea id="answer-input" rows="4" spellcheck="false"></textarea>
+            <button id="accept-answer" type="button">Accept answer</button>
+          </div>
+          <p class="muted">Use a fresh invite for each player. New players join between games.
+            A disconnected player can reconnect to their seat during a game using a new invite.</p>
+          <div class="actions">
+            <label for="successor">Transfer host to</label>
+            <select id="successor"></select>
+            <button id="transfer-host" class="secondary" type="button" disabled>Transfer host</button>
+          </div>
+        </div>
+      </div>
+      <p id="room-status" class="muted" role="status"></p>
+      <button class="leave secondary" type="button">Leave game</button>
+    </section>
+
+    <div class="panel" id="reconnect-tools" hidden>
+      <p>Ask the current host for a new invite. Reconnect from this tab to keep your score.</p>
+      <button id="reconnect" type="button">Reconnect</button>
+    </div>
+    <div id="active-invite-tools" class="panel" hidden>
+      <button id="reconnect-invite" class="secondary" type="button">Create reconnect invite</button>
+      <p class="muted">Only existing players may reconnect while a game is running.</p>
+      <div id="active-invite-area" hidden>
+        <label for="active-invite-output">Reconnect invite</label>
+        <textarea id="active-invite-output" rows="3" readonly spellcheck="false"></textarea>
+        <button class="secondary" data-copy="active-invite-output" type="button">Copy invite</button>
+        <label for="active-answer-input">Returning player's answer</label>
+        <textarea id="active-answer-input" rows="3" spellcheck="false"></textarea>
+        <button id="active-accept-answer" type="button">Accept reconnect answer</button>
+      </div>
+    </div>
+    <p id="connection-status" class="muted" role="status"></p>
+
+    <details class="panel rules">
+      <summary>How scoring works</summary>
+      <ul>
+        <li>Everyone starts each game with 4 times the starting player count in points.</li>
+        <li>Lose one point for every other player who chose your answer.</li>
+        <li>A solo answer gains 1 point only if it is the only solo answer and every
+          displayed option received at least one vote. Otherwise it changes nothing.</li>
+        <li>At timeout, your selected answer counts. With nothing selected, lose one more
+          than the largest answered-player loss. If nobody answered, everyone loses N points.</li>
+        <li>Disconnected players keep their seats and get random answers when needed.</li>
+        <li>The game ends when any score reaches 0 or below. Highest score wins;
+          tied scores share a rank. Fewer than three remaining players stops the game.</li>
+      </ul>
+      <p>Each round offers up to ceil(log<sub>2</sub>(N)) choices. Questions do not repeat
+        within a game until the 200-question bank is exhausted.</p>
+    </details>
+    <footer><a href="./README.md">Game guide</a> <span aria-hidden="true">&middot;</span>
+      <a href="./ATTRIBUTION.md">Question sources</a></footer>
+  </main>
+  <script src="../mapominoes/connection-codes.js?v=20261016b"></script>
+  <script src="../shared/peer-ice.js"></script>
+  <script src="../shared/peer-room.js"></script>
+  <script src="./questions.js"></script>
+  <script src="./game-rules.js"></script>
+  <script src="./game.js"></script>
+</body>
+</html>

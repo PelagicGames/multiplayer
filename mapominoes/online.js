@@ -204,51 +204,7 @@
    * @returns {Promise<void>} Rejects at the hard limit if no candidates exist.
    */
   function waitForIce(connection, timing = iceTiming) {
-    /** @returns {string} Current local SDP, including candidates gathered so far. */
-    const sdp = () => connection.localDescription?.sdp || "";
-    /** @param {string} types - Candidate-type alternatives. @returns {boolean} Whether SDP contains one. */
-    const hasCandidate = (types) => new RegExp(`^a=candidate:.* typ (${types})( |$)`, "m").test(sdp());
-    if (connection.iceGatheringState === "complete") return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      let settleTimer = null;
-      const timers = [
-        window.setTimeout(() => { if (hasCandidate("host|srflx|prflx|relay")) finish(); }, timing.hostOnlyMs),
-        window.setTimeout(() => {
-          if (hasCandidate("host|srflx|prflx|relay")) finish();
-          else fail();
-        }, timing.limitMs)
-      ];
-      /** @param {Event} [event] - Gathering notification. @returns {void} Start settling or finish early. */
-      const check = (event) => {
-        if (connection.iceGatheringState === "complete" || event?.candidate === null) {
-          finish();
-          return;
-        }
-        if (!settleTimer && hasCandidate("srflx|relay")) {
-          settleTimer = window.setTimeout(finish, timing.settleMs);
-        }
-      };
-      /** Cancel every wait handle and detach candidate observers. @returns {void} */
-      function cleanup() {
-        timers.forEach(clearTimeout);
-        clearTimeout(settleTimer);
-        connection.removeEventListener("icegatheringstatechange", check);
-        connection.removeEventListener("icecandidate", check);
-      }
-      /** Release observers and resolve the gathering wait. @returns {void} */
-      function finish() {
-        cleanup();
-        resolve();
-      }
-      /** Release observers and reject a candidate-free connection. @returns {void} */
-      function fail() {
-        cleanup();
-        reject(new Error("No connection candidates were found. Check your network and try again."));
-      }
-      connection.addEventListener("icegatheringstatechange", check);
-      connection.addEventListener("icecandidate", check);
-      check();
-    });
+    return window.PeerIce.waitForIce(connection, timing);
   }
 
   /** Exchange JSON with the same-origin signalling service; HTTP errors reject.

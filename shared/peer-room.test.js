@@ -1,0 +1,100 @@
+// Copyright (C) 2026 Pelagic Games
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const vm = require("node:vm");
+const { randomUUID } = require("node:crypto");
+
+function fixture() {
+  const errors = [];
+  const received = [];
+  const context = vm.createContext({
+    window: {}, crypto: { randomUUID }, console,
+    setTimeout, clearTimeout, setInterval, clearInterval
+  });
+  vm.runInContext(fs.readFileSync(`${__dirname}/peer-room.js`, "utf8"), context);
+  const room = new context.window.PeerRoom({
+    gameId: "test-game", canJoin: () => true, getTransferState: () => null,
+    onTransfer() {}, onRoster() {}, onStatus() {},
+    onMessage: (id, body) => received.push([id, body]), onError: (error) => errors.push(error)
+  });
+  const link = (id) => ({
+    id, lastSeen: Date.now(), fragments: null,
+    connection: { close() {} },
+    channel: { readyState: "open", sent: [], send(text) { this.sent.push(text); } }
+  });
+  return { room, link, errors, received };
+}
+
+test("chunked snapshots round-trip through the ordered protocol without exposing another game's messages", () => {
+  const { room, link, received } = fixture();
+  room.role = "guest";
+  room.hostId = "host";
+  const peer = link("host");
+  room.hostLink = peer;
+  const body = { kind: "snapshot", value: "name".repeat(12000) };
+  room.send(peer, { type: "app", body });
+  assert(peer.channel.sent.length > 1);
+  for (const frame of peer.channel.sent) room.receiveFrame(peer, frame);
+  assert.equal(JSON.stringify(received[0]), JSON.stringify(["host", body]));
+  assert.throws(() => room.receiveFrame(peer, '{"type":"app","game":"wrong","body":{}}'), /different game/);
+  assert.throws(() => room.receiveFrame(peer, '{"frame":"missing","index":1,"total":2,"part":"x"}'), /Incomplete/);
+});
+
+test("introductions enforce open-lobby membership and protect reconnect identities", () => {
+  const { room, link } = fixture();
+  room.role = "host";
+  room.hostId = "host";
+  room.id = "host";
+  room.epoch = 1;
+  room.roster = [{ id: "host", name: "Host", connected: true }];
+  const original = link(null);
+  room.hello(original, { type: "hello", id: "guest", token: "secret", name: " Guest " });
+  assert.equal(room.roster.length, 2);
+  assert.equal(room.roster[1].name, "Guest");
+  room.canJoin = () => false;
+  assert.throws(() => room.hello(link(null), { type: "hello", id: "new", token: "new", name: "New" }), /lobby is closed/);
+  assert.throws(() => room.hello(link(null), { type: "hello", id: "guest", token: "wrong", name: "Guest" }), /seat belongs/);
+  room.hello(link(null), { type: "hello", id: "guest", token: "secret", name: "Guest" });
+  assert.equal(room.roster.length, 2);
+});
+
+test("transfer waits for all required acknowledgements and leaves the old topology intact on abort", () => {
+  const { room, link, errors } = fixture();
+  room.role = "host";
+  room.id = "host";
+  room.hostId = "host";
+  room.epoch = 1;
+  room.roster = [
+    { id: "host", name: "Host", connected: true },
+    { id: "next", name: "Next", connected: true },
+    { id: "other", name: "Other", connected: true }
+  ];
+  room.peers.set("next", link("next"));
+  room.peers.set("other", link("other"));
+  room.transferHost("next");
+  const id = room.outgoing.id;
+  room.ready(room.peers.get("next"), { id });
+  assert.equal(room.role, "host");
+  assert.equal(room.hostId, "host");
+  assert.throws(() => room.relay(room.peers.get("other"), {
+    id, to: "host", signal: { type: "offer", sdp: "v=0" }
+  }), /Invalid transfer signal/);
+  room.abortTransfer("Test cancellation");
+  assert.equal(room.busy, false);
+  assert.equal(room.peers.size, 2);
+  assert.equal(errors[0].message, "Test cancellation");
+  assert(room.peers.get("next").channel.sent.some((text) => JSON.parse(text).type === "transfer-abort"));
+  room.dispose();
+});
+
+test("leaving deliberately does not report the host's departure acknowledgement as a lost connection", async () => {
+  const { room, link, errors } = fixture();
+  room.role = "guest";
+  room.hostLink = link("host");
+  room.hostLink.channel.send = () => room.lost(room.hostLink);
+  await room.leave();
+  assert.equal(errors.length, 0);
+  assert.equal(room.role, null);
+  assert.equal(room.hostLink, null);
+});

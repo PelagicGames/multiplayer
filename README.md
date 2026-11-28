@@ -10,6 +10,9 @@ This is a generic repository for multiplayer game prototypes.
   Play with two to eight people on one device, connect online with WebRTC,
   or build a chain on your own. World countries and ten alternative maps
   are included.
+- **[Anti-Affinity](./anti-affinity/README.md)**: an online-only preference game
+  for three or more players. Choose differently from the crowd to preserve
+  your score, with shared questions, private votes, and manual WebRTC connections.
 
 ## Acknowledgements
 

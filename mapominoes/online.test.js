@@ -92,6 +92,8 @@ async function main() {
 async function iceTests() {
   const start = source.indexOf("  const iceTiming = ");
   const iceContext = vm.createContext({ window: { setTimeout, clearTimeout }, clearTimeout, RegExp });
+  iceContext.setTimeout = setTimeout;
+  vm.runInContext(fs.readFileSync(`${__dirname}/../shared/peer-ice.js`, "utf8"), iceContext);
   vm.runInContext(source.slice(start, source.indexOf("  async function signalRequest(")), iceContext);
   const timing = { settleMs: 40, hostOnlyMs: 150, limitMs: 300 };
   /** @param {string} state - Initial gathering state. @returns {EventTarget} Mutable RTC stand-in. */
@@ -112,9 +114,9 @@ async function iceTests() {
   };
   /** @param {Promise} promise - Gathering wait. @returns {Promise<number>} Elapsed milliseconds. */
   const timed = async (promise) => {
-    const began = Date.now();
+    const began = performance.now();
     await promise;
-    return Date.now() - began;
+    return performance.now() - began;
   };
 
   // Chrome on Android: srflx arrives but gathering stays open while an IPv6 STUN probe retries.
