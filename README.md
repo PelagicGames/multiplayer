@@ -13,6 +13,11 @@ This is a generic repository for multiplayer game prototypes.
 - **[Anti-Affinity](./anti-affinity/README.md)**: an online-only preference game
   for three or more players. Choose differently from the crowd to preserve
   your score, with shared questions, private votes, and manual WebRTC connections.
+- **[Stained Glass](./stained-glass/README.md)**: recognise famous images and familiar subjects through
+  ten fixed point-coloured Voronoi levels and the original. Select fuzzy-matched
+  answers from 125 choices in each of five curated categories. Only rights-cleared
+  question images enter play. Play online with two or more
+  players or solo locally.
 
 ## Shared networking
 
@@ -25,6 +30,9 @@ The games still use manual WebRTC codes; signaling integration is future work.
 GitHub Copilot assisted with development and testing of the games in this repository.
 Anti-Affinity and its catalogue card use CC BY 4.0 Twemoji graphics;
 see [visual attribution](./anti-affinity/ATTRIBUTION.md#emoji-illustrations).
+Stained Glass uses a rights-cleared question bank;
+see [bank attribution](./stained-glass/BANK-ATTRIBUTION.md) and
+[demo image attribution](./stained-glass/ATTRIBUTION.md).
 
 ## License
 

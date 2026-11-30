@@ -47,7 +47,7 @@ function environment(overrides = {}) {
     ...overrides
   });
   vm.runInContext(source, context);
-  return context.window.MapominoesCodes;
+  return context.window.ConnectionCodes;
 }
 const codes = environment();
 /** @param {string} hash - Digest algorithm. @returns {string} Deterministic synthetic certificate fingerprint. */

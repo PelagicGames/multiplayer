@@ -1,0 +1,78 @@
+/* Copyright (C) 2026 Pelagic Games */
+:root { color-scheme: light; --ink: #263b50; --muted: #4f6376; --accent: #405892; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; min-width: 280px; padding: clamp(1rem, 4vw, 2.5rem);
+  color: var(--ink); font-family: "Trebuchet MS", "Segoe UI", sans-serif;
+  background: radial-gradient(ellipse at top left, #f5e3ef, transparent 45%),
+    radial-gradient(ellipse at bottom right, #dcefe8, transparent 50%), #edf4fa;
+}
+main { max-width: 54rem; margin: auto; }
+header { text-align: center; padding-bottom: 1.5rem; }
+.glass-brand { position: relative; width: min(100%, 22rem); height: 8rem; margin: 0.75rem auto 0; }
+.glass-logo { width: 8rem; height: auto; }
+.glass-trinket { position: absolute; width: 3.5rem; height: auto; filter: drop-shadow(0 3px 2px #35476325); pointer-events: none; }
+.glass-apple { left: 0; top: 1rem; transform: rotate(-15deg); }
+.glass-dog { right: 0; bottom: 0; transform: rotate(10deg); }
+.glass-sun { right: 1rem; top: 0; transform: rotate(12deg); }
+.glass-coffee { left: 1rem; bottom: 0; transform: rotate(-8deg); }
+h1 { font-size: clamp(2.5rem, 7vw, 4rem); letter-spacing: -0.05em; margin: 1rem 0 0.5rem; }
+h2 { margin: 0 0 1rem; font-size: 1.5rem; }
+h3 { font-size: 1.4rem; }
+p { line-height: 1.6; }
+a { color: #3f568a; }
+.panel, .image-panel {
+  margin: 1rem 0; padding: clamp(1rem, 3vw, 1.75rem); border: 1px solid #c3ccd9;
+  border-radius: 1.25rem; background: #fffcf8; box-shadow: 0 5px 0 #d3dce9;
+}
+.image-panel { text-align: center; background: #263441; color: #fff; padding: 0.6rem; }
+canvas { display: block; max-width: 100%; width: auto; max-height: 58vh; height: auto; margin: auto; border-radius: 0.5rem; }
+label { display: block; font-weight: bold; margin: 0.75rem 0 0.4rem; }
+input, select, textarea, button { font: inherit; }
+input, select, textarea {
+  width: 100%; min-width: 0; padding: 0.7rem; color: var(--ink); background: #fff;
+  border: 1px solid #9daec1; border-radius: 0.5rem;
+}
+textarea { resize: vertical; overflow-wrap: anywhere; }
+button {
+  border: 1px solid transparent; padding: 0.75rem 1rem; border-radius: 0.65rem;
+  background: var(--accent); color: #fff; cursor: pointer; margin: 0.5rem 0;
+}
+button.secondary { color: var(--ink); border-color: #b6c5d9; background: #e9eef7; }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
+:focus-visible { outline: 3px solid #a34376; outline-offset: 3px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.65rem; }
+.actions input { flex: 1; min-width: 10rem; }
+.actions select { width: auto; flex: 1; }
+.actions label { margin: 0; }
+.settings-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0.4rem 1.2rem; }
+.muted { color: var(--muted); font-size: 0.9rem; }
+.toolbar { display: flex; justify-content: space-between; gap: 1rem; align-items: center; margin-top: 1.5rem; }
+.toolbar h2 { margin: 0; }
+#timer { font-size: 1.5rem; font-weight: bold; min-width: 3rem; text-align: right; }
+#potential { font-weight: bold; color: #405892; }
+.category-hint { display: inline-block; margin: 1rem 0 0; padding: 0.4rem 0.8rem; border-radius: 2rem; background: #e0e9f5; font-weight: bold; }
+.bank-status { padding: 0.75rem; border-radius: 0.65rem; background: #f7edcf; font-size: 0.9rem; }
+#error { padding: 1rem; color: #852545; background: #fff0f2; border: 1px solid #d59dad; border-radius: 0.7rem; }
+#guess-results { list-style: none; margin: 0.4rem 0; padding: 0; border: 1px solid #b6c5d9; border-radius: 0.5rem; overflow: hidden; }
+#guess-results button { display: block; width: 100%; text-align: left; margin: 0; border-radius: 0; color: var(--ink); background: #f4f7fc; }
+#guess-results button.is-active { background: #dce7f8; }
+#guess-results small { display: block; font-weight: normal; margin-top: 0.25rem; }
+.players { list-style: none; margin: 1rem 0; padding: 0; }
+.players li { display: flex; flex-wrap: wrap; gap: 0.6rem; justify-content: space-between; align-items: center; padding: 0.7rem; border-bottom: 1px solid #ccd5df; }
+.players .details { color: var(--muted); font-size: 0.9rem; }
+summary { cursor: pointer; font-weight: bold; }
+footer { display: flex; flex-wrap: wrap; justify-content: center; gap: 0.5rem; padding: 1.5rem 0; font-size: 0.9rem; }
+.comparison main { max-width: 90rem; }
+.comparison-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1rem; }
+.comparison-grid figure { margin: 0; min-width: 0; }
+.comparison-grid .image-panel { aspect-ratio: 1; display: grid; place-items: center; box-shadow: none; }
+.comparison-grid canvas { max-height: 100%; }
+figcaption { font-weight: bold; text-align: center; line-height: 1.5; }
+@media (max-width: 900px) { .comparison-grid { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 500px) {
+  .settings-grid, .comparison-grid { grid-template-columns: 1fr; }
+  .actions button { flex-grow: 1; }
+}
+@media (prefers-reduced-motion: no-preference) { button { transition: background-color 150ms ease; } }

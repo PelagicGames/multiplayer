@@ -13,7 +13,7 @@
 
   // Map-local country codes index both the rules graph and the rendered geometry.
   let countries = window.MapominoesCountries;
-  const { searchCountries, validateMove, validChoices } = window.MapominoesRules;
+  const { validateMove, validChoices } = window.MapominoesRules;
   let countriesByCode = new Map(countries.map((country) => [country.code, country]));
   // Snapshot validation and host setup share these permitted turn lengths in seconds.
   const allowedTimers = new Set([5, 10, 15, 30, 45, 60]);
@@ -49,8 +49,23 @@
   // Only the host mutates it; selectedCode and shortlist indices are local UI state.
   let state = null;
   let selectedCode = null;
-  let matches = [];
-  let activeMatchIndex = -1;
+  const answerInput = new window.AnswerSearch.AnswerInput({
+    input: $("#country-search"), list: $("#country-results"), getItems: () => countries,
+    onChange() {
+      selectedCode = null;
+      $("#selected-country").hidden = true;
+      $("#confirm-country").disabled = true;
+      sendAction("select", { code: null });
+    },
+    onSelect(country) {
+      if (state?.phase !== "turn" || !isCurrent(myId)) return;
+      selectedCode = country.code;
+      $("#selected-country-name").textContent = country.name;
+      $("#selected-country").hidden = false;
+      $("#confirm-country").disabled = false;
+      sendAction("select", { code: selectedCode });
+    }
+  });
   // Host turn expiry is authoritative; the display interval merely paints a countdown.
   let turnTimeout = null;
   let activityTimeout = null;
@@ -185,11 +200,11 @@
    * @param {number} version - Wire version to emit. @returns {Promise<string>} Shareable code.
    */
   function encodeCode(value, version = 3) {
-    return window.MapominoesCodes.encode(value, { version });
+    return window.ConnectionCodes.encode(value, { version });
   }
 
   // Shared decoder checks the expected invite/answer kind and legacy wire versions.
-  const decodeCode = window.MapominoesCodes.decode;
+  const decodeCode = window.ConnectionCodes.decode;
 
   // Codes are exchanged without trickle ICE, so the offer/answer must carry candidates.
   // Waiting for gathering to finish is unreliable: Chrome on Android can keep it open
@@ -1988,58 +2003,11 @@
    */
   function clearSelectionUi(send = true) {
     selectedCode = null;
-    matches = [];
-    activeMatchIndex = -1;
-    $("#country-search").value = "";
-    $("#country-results").replaceChildren();
-    $("#country-results").hidden = true;
-    $("#country-search").setAttribute("aria-expanded", "false");
+    answerInput.clear();
     $("#selected-country").hidden = true;
     $("#confirm-country").disabled = true;
     $("#form-message").textContent = "";
     if (send && state?.phase === "turn" && isCurrent(myId)) sendAction("select", { code: null });
-  }
-
-  /** Build the keyboard/pointer shortlist; pointerdown retains input focus until selection. @returns {void} */
-  function renderMatches() {
-    const list = $("#country-results");
-    list.replaceChildren();
-    matches.forEach((match, index) => {
-      const item = document.createElement("li");
-      item.setAttribute("role", "option");
-      item.setAttribute("aria-selected", String(index === activeMatchIndex));
-      const button = document.createElement("button");
-      button.type = "button";
-      button.classList.toggle("is-active", index === activeMatchIndex);
-      const name = document.createElement("strong");
-      name.textContent = match.country.name;
-      button.append(name);
-      if (match.alias) {
-        const alias = document.createElement("small");
-        alias.textContent = `(${match.alias})`;
-        button.append(alias);
-      }
-      button.addEventListener("pointerdown", (event) => event.preventDefault());
-      button.addEventListener("click", () => chooseMatch(index));
-      item.append(button);
-      list.append(item);
-    });
-    list.hidden = matches.length === 0;
-    $("#country-search").setAttribute("aria-expanded", String(matches.length > 0));
-  }
-
-  /** @param {number} index - Shortlist index to select locally and announce to the host. @returns {void} */
-  function chooseMatch(index) {
-    const match = matches[index];
-    if (!match || state?.phase !== "turn" || !isCurrent(myId)) return;
-    selectedCode = match.country.code;
-    $("#country-search").value = match.country.name;
-    $("#selected-country-name").textContent = match.country.name;
-    $("#selected-country").hidden = false;
-    $("#confirm-country").disabled = false;
-    $("#country-results").hidden = true;
-    $("#country-search").setAttribute("aria-expanded", "false");
-    sendAction("select", { code: selectedCode });
   }
 
   /** Rebuild route validation, legal alternatives and host-only next-round controls. @returns {void} */
@@ -2153,33 +2121,6 @@
     }
   });
   $("#start-game").addEventListener("click", startGame);
-  // Typing invalidates the previous host-known selection; only shortlist choices submit.
-  $("#country-search").addEventListener("input", () => {
-    selectedCode = null;
-    $("#selected-country").hidden = true;
-    $("#confirm-country").disabled = true;
-    sendAction("select", { code: null });
-    matches = searchCountries(countries, $("#country-search").value);
-    activeMatchIndex = matches.length ? 0 : -1;
-    renderMatches();
-  });
-  // Circular keyboard navigation mirrors pointer choice without submitting the form.
-  $("#country-search").addEventListener("keydown", (event) => {
-    if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
-      event.preventDefault();
-      activeMatchIndex = (activeMatchIndex + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length;
-      renderMatches();
-    } else if (event.key === "Enter" && !$("#country-results").hidden) {
-      event.preventDefault();
-      chooseMatch(activeMatchIndex);
-    } else if (event.key === "Escape") {
-      $("#country-results").hidden = true;
-    }
-  });
-  // Let a pending shortlist click finish before dismissing the popup.
-  $("#country-search").addEventListener("blur", () => {
-    window.setTimeout(() => { $("#country-results").hidden = true; }, 100);
-  });
   $("#country-form").addEventListener("submit", (event) => {
     event.preventDefault();
     if (!selectedCode) {

@@ -670,7 +670,7 @@ function environmentConfig(env = process.env, development = false) {
   let admissionKeys;
   if (development) {
     if (env.SIGNAL_ADMISSION_KEYS) throw new Error("Do not use production admission keys with --dev; unset SIGNAL_ADMISSION_KEYS.");
-    const games = (env.SIGNAL_GAMES || "mapominoes,anti-affinity").split(",").map((id) => id.trim());
+    const games = (env.SIGNAL_GAMES || "example-a,example-b").split(",").map((id) => id.trim());
     admissionKeys = Object.fromEntries(games.map((gameId) => [gameId, crypto.randomBytes(32).toString("base64url")]));
   } else {
     try { admissionKeys = JSON.parse(env.SIGNAL_ADMISSION_KEYS); }

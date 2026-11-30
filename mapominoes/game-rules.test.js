@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 
 const context = { window: {} };
+vm.runInNewContext(fs.readFileSync(`${__dirname}/../shared/answer-input.js`, "utf8"), context);
 vm.runInNewContext(fs.readFileSync(`${__dirname}/game-rules.js`, "utf8"), context);
 const {
   editDistance,

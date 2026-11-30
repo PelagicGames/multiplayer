@@ -1,0 +1,65 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stained Glass | Ten-level colour comparison</title>
+  <link rel="stylesheet" href="./styles.css?v=20261129a">
+</head>
+<body class="comparison">
+  <main>
+    <header><a href="./index.html">Back to Stained Glass</a><h1>A different kind of glass</h1>
+      <p>All ready question images. Ten resolution levels. Three ways to see the colour.</p></header>
+    <p id="error" role="alert" hidden></p>
+    <form id="compare-form" class="panel">
+      <div class="settings-grid">
+        <div><label for="image">Source image</label><select id="image"></select></div>
+        <div><label for="count">Resolution level</label><select id="count">
+          <option value="16">Level 1 - 16 panes</option>
+          <option value="24">Level 2 - 24 panes</option>
+          <option value="40" selected>Level 3 - 40 panes</option>
+          <option value="64">Level 4 - 64 panes</option>
+          <option value="100">Level 5 - 100 panes</option>
+          <option value="160">Level 6 - 160 panes</option>
+          <option value="256">Level 7 - 256 panes</option>
+          <option value="512">Level 8 - 512 panes</option>
+          <option value="1024">Level 9 - 1,024 panes</option>
+          <option value="2048">Level 10 - 2,048 panes</option>
+        </select></div>
+        <div><label for="seed">Constellation seed</label><input id="seed" type="number" min="0" max="4294967295" value="42" required></div>
+      </div>
+      <div class="actions">
+        <button type="submit">Render comparison</button>
+        <button id="reroll" type="button" class="secondary">New constellation</button>
+        <button id="less-detail" type="button" class="secondary">Less detail</button>
+        <button id="more-detail" type="button" class="secondary">More detail</button>
+      </div>
+      <p id="status" role="status"></p>
+    </form>
+    <div id="comparison-results" class="comparison-grid" hidden>
+      <figure><figcaption>Pixel at the point</figcaption><div class="image-panel"><canvas id="point" role="img" aria-label="Point-sampled stained glass"></canvas></div></figure>
+      <figure><figcaption>Region average</figcaption><div class="image-panel"><canvas id="region" role="img" aria-label="Region-averaged stained glass"></canvas></div></figure>
+      <figure><figcaption>Boundary average + point</figcaption><div class="image-panel"><canvas id="boundary" role="img" aria-label="Boundary and point averaged stained glass"></canvas></div></figure>
+      <figure><figcaption>Original</figcaption><div class="image-panel"><canvas id="original" role="img" aria-label="Original source image"></canvas></div></figure>
+    </div>
+    <div class="panel">
+      <p id="credit"></p>
+      <p>Region colours average every pixel whose centre lies inside the pane in a
+        working image scaled to at most 480 pixels on its longest side.
+        Boundary colours sample the polygon perimeter at approximately one-pixel
+        intervals, weighted by edge length, then blend that average equally with
+        the point colour. All averages use perceptual OKLab, not raw RGB.</p>
+      <p>The seed generates a repeatable random constellation. Increasing the pane count
+        adds points to that same constellation. All three columns always share
+        the same geometry; the original retains its uncropped aspect ratio.</p>
+      <p>Select any of the ten levels, or use Less detail / More detail to step
+        through them without changing the seed. Keep the local web server running:
+        source images are loaded on demand.</p>
+    </div>
+    <footer><a href="./BANK-ATTRIBUTION.md">Image credits and rights</a></footer>
+  </main>
+  <script src="./bank.js?v=20261130a"></script><script src="./game-rules.js?v=20261130a"></script><script src="./glass.js"></script>
+  <script src="./renderer.js"></script><script src="./comparison.js?v=20261130a"></script>
+</body>
+</html>

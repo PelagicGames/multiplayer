@@ -151,7 +151,7 @@
         await connection.setLocalDescription(await connection.createOffer());
         await window.PeerIce.waitForIce(connection);
         if (this.pending.get(id) !== entry) throw new Error("The invite was cancelled.");
-        const code = await window.MapominoesCodes.encode({
+        const code = await window.ConnectionCodes.encode({
           version: 3, kind: "invite", inviteId: id, description: connection.localDescription.toJSON()
         });
         return { id, code };
@@ -175,7 +175,7 @@
 
     async acceptAnswer(code) {
       if (this.role !== "host" || this.busy) throw new Error("Hosting is not ready to accept answers.");
-      const answer = await window.MapominoesCodes.decode(code, "answer");
+      const answer = await window.ConnectionCodes.decode(code, "answer");
       const entry = this.pending.get(answer.inviteId);
       if (!entry || entry.answered) throw new Error("This invite is no longer waiting for an answer.");
       await entry.link.connection.setRemoteDescription(answer.description);
@@ -185,9 +185,9 @@
     async join(name, code) {
       const cleaned = cleanName(name);
       if (!cleaned) throw new Error("Enter your name.");
-      const invite = await window.MapominoesCodes.decode(code, "invite");
+      const invite = await window.ConnectionCodes.decode(code, "invite");
       if (!invite.inviteId.startsWith(`invite-${this.gameId}-`)) {
-        throw new Error("This invite is not for Anti-Affinity.");
+        throw new Error("This invite is for a different game.");
       }
       // Retain in-memory identity/token when reconnecting the same tab to its existing seat.
       const reconnecting = this.role === "guest";
@@ -213,7 +213,7 @@
         await connection.setRemoteDescription(invite.description);
         await connection.setLocalDescription(await connection.createAnswer());
         await window.PeerIce.waitForIce(connection);
-        return await window.MapominoesCodes.encode({
+        return await window.ConnectionCodes.encode({
           version: 3, kind: "answer", inviteId: invite.inviteId, description: connection.localDescription.toJSON()
         }, { version: invite.version });
       } catch (error) {

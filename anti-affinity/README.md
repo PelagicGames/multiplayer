@@ -94,7 +94,8 @@ The current host must remain connected until transfer finishes. Unexpected
 host loss does not automatically elect a successor. Leaving as host closes
 the room after a warning; transfer first to keep it open.
 
-The shared codec is Mapominoes' M3 format, with legacy decoding support.
+The [shared connection codec](../shared/connection-codes.js) uses the M3 format,
+with legacy decoding support.
 Invite IDs and the channel protocol identify Anti-Affinity so another game's
 invite is rejected. Public Google STUN assists connection setup; there is no
 signaling server, TURN relay, account, database, or browser-storage dependency.

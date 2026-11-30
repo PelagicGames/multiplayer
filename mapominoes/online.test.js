@@ -26,7 +26,7 @@ const context = vm.createContext({
   maps: { get: (id) => data[id], catalog: [{ id: "world" }, { id: "uk" }] },
   isPlainObject: (value) => value !== null && typeof value === "object" && !Array.isArray(value)
 });
-vm.runInContext(fs.readFileSync(`${__dirname}/connection-codes.js`, "utf8"), context);
+vm.runInContext(fs.readFileSync(`${__dirname}/../shared/connection-codes.js`, "utf8"), context);
 // Extract only encoding and snapshot helpers; browser startup must not execute here.
 vm.runInContext(
   source.slice(source.indexOf("  function encodeCode("), source.indexOf("  function waitForIce("))
@@ -68,22 +68,22 @@ assert(context.validSnapshot({ ...snapshot, mapId: undefined,
 async function main() {
   const compressed = await context.encodeCode(example);
   assert(compressed.startsWith("M3."));
-  const decoded = await context.window.MapominoesCodes.decode(compressed, "invite");
+  const decoded = await context.window.ConnectionCodes.decode(compressed, "invite");
   assert.equal(JSON.stringify(decoded), JSON.stringify({ ...example, version: 3 }));
   context.CompressionStream = undefined;
   const uncompressed = await context.encodeCode(example);
   assert(uncompressed.startsWith("M3."));
-  assert.equal(JSON.stringify(await context.window.MapominoesCodes.decode(uncompressed, "invite")), JSON.stringify({ ...example, version: 3 }));
+  assert.equal(JSON.stringify(await context.window.ConnectionCodes.decode(uncompressed, "invite")), JSON.stringify({ ...example, version: 3 }));
   const legacy = { ...example, version: 1 };
-  assert.equal(JSON.stringify(await context.window.MapominoesCodes.decode(btoa(JSON.stringify(legacy)), "invite")), JSON.stringify(legacy));
+  assert.equal(JSON.stringify(await context.window.ConnectionCodes.decode(btoa(JSON.stringify(legacy)), "invite")), JSON.stringify(legacy));
   const answer = { ...example, kind: "answer", description: { ...example.description, type: "answer" } };
   const answerCode = await context.encodeCode(answer);
-  assert.equal((await context.window.MapominoesCodes.decode(answerCode, "answer")).kind, "answer");
+  assert.equal((await context.window.ConnectionCodes.decode(answerCode, "answer")).kind, "answer");
   const compatible = await context.encodeCode(answer, 1);
   assert(!compatible.startsWith("M3."));
-  assert.equal((await context.window.MapominoesCodes.decode(compatible, "answer")).version, 1);
-  await assert.rejects(context.window.MapominoesCodes.decode(compressed, "answer"), /not a valid/);
-  await assert.rejects(context.window.MapominoesCodes.decode("not a code", "invite"));
+  assert.equal((await context.window.ConnectionCodes.decode(compatible, "answer")).version, 1);
+  await assert.rejects(context.window.ConnectionCodes.decode(compressed, "answer"), /not a valid/);
+  await assert.rejects(context.window.ConnectionCodes.decode("not a code", "invite"));
   console.log("Online map snapshots, inspector removal, M3 encoding, and legacy answer compatibility tests passed.");
 }
 /** Exercise gathering completion and bounded mobile/network delays with fake RTC events.

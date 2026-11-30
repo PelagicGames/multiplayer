@@ -2,12 +2,24 @@
 
 # Shared multiplayer networking
 
-The existing [peer-room.js](./peer-room.js) and [peer-ice.js](./peer-ice.js)
-support the games' manual WebRTC connection codes.
+The reusable [peer-room.js](./peer-room.js), [peer-ice.js](./peer-ice.js) and
+[connection-codes.js](./connection-codes.js) support manual WebRTC connections.
+Load the codec and ICE helper before the room transport. Applications supply
+their own game IDs, membership rules and state callbacks; shared utilities
+do not import application code or contain application-specific names.
+
+[answer-input.js](./answer-input.js) provides `window.AnswerSearch`: accent and
+punctuation folding, bounded edit-distance search and a reusable accessible
+combobox. Search records have `{ name, aliases }` plus any application-owned
+identity fields. `search(records, query, limit)` returns `{ item, alias, score }`.
+The `AnswerInput` controller takes `input`, `list`, `getItems`, `onChange` and
+`onSelect` callbacks. It owns shortlist rendering, arrow/Enter/Escape handling,
+pointer selection and accessible expansion state; applications own submission
+and validation. `clear()` resets selection without emitting an edit callback.
 
 The new [signaling-server.js](./signaling-server.js) is a **standalone Socket.IO
 signaling service** with room codes, WebSocket transport and HTTP long-polling
-fallback. **Neither Mapominoes nor Anti-Affinity uses this service yet.**
+fallback. Applications opt into this service separately from manual connections.
 
 ## Try it locally
 
@@ -20,8 +32,8 @@ npm --prefix shared run dev
 
 Open <http://127.0.0.1:8766/> in two or more tabs:
 
-1. Choose the same game ID in each tab. The defaults are `mapominoes` and
-   `anti-affinity`.
+1. Choose the same game ID in each tab. The example defaults are `example-a` and
+   `example-b`; configure your own IDs with `SIGNAL_GAMES`.
 2. Create a room in one tab and join its eight-character code in the others.
 3. Wait for "Direct WebRTC data channel opened", then send a direct ping.
 4. Disconnect and reconnect a tab to resume its existing identity, or leave
@@ -286,7 +298,7 @@ Use a currently supported Node.js LTS release in production.
 | `SIGNAL_BLOCKLIST_RELOAD_MS` | `5000` |
 | `SIGNAL_MONITOR_MS` | `60000` |
 | `SIGNAL_REJECTION_LOGS_PER_MINUTE` | `60` |
-| `SIGNAL_GAMES` | Development-only game IDs; default `mapominoes,anti-affinity` |
+| `SIGNAL_GAMES` | Development-only game IDs; default `example-a,example-b` |
 | `SIGNAL_HEARTBEAT_MS` | `20000` |
 | `SIGNAL_SESSION_TIMEOUT_MS` | `90000`; must exceed heartbeat interval |
 | `SIGNAL_ROOM_IDLE_MS` | `1800000` |

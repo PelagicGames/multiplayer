@@ -15,7 +15,6 @@
   const t = window.MapominoesMaps.text;
   let countries = window.MapominoesCountries;
   const {
-    searchCountries,
     validateMove,
     validChoices
   } = window.MapominoesRules;
@@ -55,8 +54,22 @@
   // `state` is the active round; selection fields hold the current autocomplete interaction, not game history.
   let state = null;
   let selectedCode = null;
-  let matches = [];
-  let activeMatchIndex = -1;
+  const answerInput = new window.AnswerSearch.AnswerInput({
+    input: countrySearch, list: countryResults, getItems: () => countries,
+    onChange() {
+      selectedCode = null;
+      selectedCountry.hidden = true;
+      confirmCountry.disabled = true;
+      formMessage.textContent = "";
+    },
+    onSelect(country) {
+      selectedCode = country.code;
+      selectedCountryName.textContent = country.name;
+      selectedCountry.hidden = false;
+      confirmCountry.disabled = false;
+      formMessage.textContent = "";
+    }
+  });
   let mapData = window.MapominoesMaps.get("world").mapData;
   const mapPicker = window.MapominoesMaps.picker(setupForm);
   const requestedMap = new URLSearchParams(location.search).get("map") || "world";
@@ -251,87 +264,11 @@
    */
   function clearCountrySelection() {
     selectedCode = null;
-    matches = [];
-    activeMatchIndex = -1;
-    countrySearch.value = "";
-    countrySearch.setAttribute("aria-expanded", "false");
-    countryResults.hidden = true;
-    countryResults.replaceChildren();
+    answerInput.clear();
     selectedCountry.hidden = true;
     confirmCountry.disabled = true;
     formMessage.textContent = "";
     formMessage.classList.remove("is-error");
-  }
-
-  /** Formats an alternate name only when the result matched an alias rather than the canonical name.
-   * @param {object} match - Search result containing `alias` and `country`.
-   * @returns {string} Parenthesised alias or an empty string.
-   */
-  function resultLabel(match) {
-    if (!match.alias) return "";
-    return `(${match.alias})`;
-  }
-
-  /** Builds accessible autocomplete options and wires pointer/click selection behaviour.
-   * @returns {void}
-   * @sideEffects Replaces result-list DOM and updates combobox expansion state.
-   */
-  function renderMatches() {
-    countryResults.replaceChildren();
-    matches.forEach((match, index) => {
-      const item = document.createElement("li");
-      item.setAttribute("role", "option");
-      item.setAttribute("aria-selected", String(index === activeMatchIndex));
-      const button = document.createElement("button");
-      button.type = "button";
-      button.classList.toggle("is-active", index === activeMatchIndex);
-      button.dataset.index = String(index);
-      const name = document.createElement("strong");
-      name.textContent = match.country.name;
-      button.append(name);
-      const alternative = resultLabel(match);
-      if (alternative) {
-        const detail = document.createElement("small");
-        detail.textContent = alternative;
-        button.append(detail);
-      }
-      // Keep focus in the combobox and stop touch/pointer events reaching its container.
-      button.addEventListener("pointerdown", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      button.addEventListener("pointerup", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-      });
-      button.addEventListener("click", (event) => {
-        event.preventDefault();
-        event.stopPropagation();
-        chooseMatch(index);
-      });
-      item.append(button);
-      countryResults.append(item);
-    });
-    countryResults.hidden = matches.length === 0;
-    countrySearch.setAttribute("aria-expanded", String(matches.length > 0));
-  }
-
-  /** Applies one current search result as the pending move, without committing the turn.
-   * @param {number} index - Index in the current `matches` array.
-   * @returns {void}
-   * @sideEffects Updates search text, selected-country details and submit availability.
-   */
-  function chooseMatch(index) {
-    const match = matches[index];
-    if (!match) return;
-    selectedCode = match.country.code;
-    countrySearch.value = match.country.name;
-    selectedCountryName.textContent = match.country.name;
-    selectedCountry.hidden = false;
-    confirmCountry.disabled = false;
-    countryResults.hidden = true;
-    countrySearch.setAttribute("aria-expanded", "false");
-    formMessage.textContent = "";
   }
 
   /** Validates and appends the selected region, then advances or ends the round as appropriate.
@@ -602,40 +539,6 @@
   });
   menuButton?.addEventListener("click", returnToMenu);
 
-  // Input and keyboard listeners implement a combobox: edits invalidate prior selection, arrows cycle, Enter chooses, Escape dismisses.
-  countrySearch.addEventListener("input", () => {
-    selectedCode = null;
-    selectedCountry.hidden = true;
-    confirmCountry.disabled = true;
-    formMessage.textContent = "";
-    matches = searchCountries(countries, countrySearch.value);
-    activeMatchIndex = matches.length ? 0 : -1;
-    renderMatches();
-  });
-  countrySearch.addEventListener("keydown", (event) => {
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      if (!matches.length) return;
-      event.preventDefault();
-      const direction = event.key === "ArrowDown" ? 1 : -1;
-      activeMatchIndex = (
-        activeMatchIndex + direction + matches.length
-      ) % matches.length;
-      renderMatches();
-    } else if (event.key === "Enter" && !countryResults.hidden) {
-      event.preventDefault();
-      chooseMatch(activeMatchIndex);
-    } else if (event.key === "Escape") {
-      countryResults.hidden = true;
-      countrySearch.setAttribute("aria-expanded", "false");
-    }
-  });
-  // Delay dismissal briefly so pointer selection can complete before focus leaves the input.
-  countrySearch.addEventListener("blur", () => {
-    window.setTimeout(() => {
-      countryResults.hidden = true;
-      countrySearch.setAttribute("aria-expanded", "false");
-    }, 100);
-  });
   // Form and action-button listeners are the state-machine transitions exposed by the page controls.
   countryForm.addEventListener("submit", (event) => {
     event.preventDefault();

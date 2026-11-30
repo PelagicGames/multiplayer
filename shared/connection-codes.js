@@ -504,7 +504,7 @@
       || !value.description || typeof value.description.sdp !== "string"
       || encoder.encode(value.description.sdp).length > limit
       || value.description.type !== (value.kind === "invite" ? "offer" : "answer")) {
-      throw new Error(`That is not a valid Mapominoes ${expectedKind || "connection"} code.`);
+      throw new Error(`That is not a valid ${expectedKind || "connection"} code.`);
     }
     return value;
   }
@@ -592,5 +592,5 @@
     } : value, expectedKind);
   }
 
-  window.MapominoesCodes = { encode, decode };
+  window.ConnectionCodes = { encode, decode };
 })();

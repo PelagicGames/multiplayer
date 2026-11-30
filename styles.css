@@ -121,6 +121,18 @@ nav { display: grid; gap: 1.75rem; }
 .affinity-card { border-color: #dec6dc; }
 .affinity-card .play-link { background: #745080; }
 .affinity-card .art-caption { color: #745080; }
+.glass-card { border-color: #becbdd; }
+.game-art.glass-art { background-color: #e0e9f5; gap: 1rem; }
+.glass-window { width: min(100%, 15rem); transform: rotate(-5deg); }
+.glass-scene { position: relative; width: min(100%, 18rem); height: 16rem; display: grid; place-items: center; }
+.glass-scene .glass-window { width: min(100%, 14rem); height: auto; }
+.glass-scene .glass-trinket { position: absolute; width: 4.5rem; height: auto; filter: drop-shadow(0 3px 2px #35476325); }
+.glass-scene .glass-apple { left: 0; top: 2rem; transform: rotate(-15deg); }
+.glass-scene .glass-dog { right: 0; bottom: 0; transform: rotate(10deg); }
+.glass-scene .glass-sun { right: 0; top: 0; transform: rotate(12deg); }
+.glass-scene .glass-coffee { left: 0; bottom: 0; transform: rotate(-8deg); }
+.glass-card .play-link { background: #405892; }
+.glass-card .art-caption { color: #405892; }
 
 .game-card:hover {
   transform: translateY(-3px);

@@ -142,6 +142,11 @@ finding no candidates within 20 seconds is an error. Without a TURN relay,
 players behind symmetric or carrier-grade NAT (common on mobile data) may
 still be unable to connect to each other.
 
+Country-name search and the accessible answer shortlist use
+[the generic shared answer input](../shared/answer-input.js). Map-specific
+selection and move validation remain in the game; solo, local and online pages
+all consume the same fuzzy matching and keyboard/pointer controller.
+
 The bounded ICE-gathering helper is shared with Anti-Affinity in
 [peer-ice.js](../shared/peer-ice.js). Keep that shared directory alongside
 Mapominoes when serving or deploying this repository.
@@ -172,8 +177,8 @@ validating or displaying the new snapshot.
 
 ### Manual connection code format (M3)
 
-New invites and their answers start with `M3.`. The shared codec in
-[connection-codes.js](./connection-codes.js) uses a fixed, versioned dictionary
+New invites and their answers start with `M3.`.
+[The shared connection codec](../shared/connection-codes.js) uses a fixed, versioned dictionary
 for common DataChannel SDP lines and attribute prefixes. Actual values are
 checked before using a dictionary entry; they are not blindly replaced with
 browser-specific defaults.
@@ -309,5 +314,5 @@ asset terms.
 Run the focused rules, geometry, dataset, snapshot, and invite-code tests:
 
 ```sh
-node --test mapominoes/game-rules.test.js mapominoes/maps.test.js mapominoes/online.test.js mapominoes/connection-codes.test.js
+node --test mapominoes/game-rules.test.js mapominoes/maps.test.js mapominoes/online.test.js shared/connection-codes.test.js
 ```

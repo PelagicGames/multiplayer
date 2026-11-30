@@ -21,6 +21,7 @@ load("countries.js");
 load("assets/countries-50m.js");
 load("map-catalog.js");
 load("maps.js");
+load("../shared/answer-input.js");
 load("game-rules.js");
 load("map-geometry.js");
 load("map-renderer.js");

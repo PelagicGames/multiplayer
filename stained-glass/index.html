@@ -1,0 +1,155 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#edf4fa">
+  <meta name="description" content="Recognise famous images one pane at a time. Play Stained Glass online or solo.">
+  <title>Stained Glass | Pelagic Games</title>
+  <link rel="stylesheet" href="./styles.css?v=20261130a">
+</head>
+<body>
+  <main>
+    <header>
+      <a href="../index.html">All games</a>
+      <div class="glass-brand" aria-hidden="true">
+        <img class="glass-logo" src="./assets/decorations/window.png" alt="" width="256" height="256">
+        <img class="glass-trinket glass-apple" src="./assets/decorations/apple.png" alt="" width="192" height="192">
+        <img class="glass-trinket glass-dog" src="./assets/decorations/dog.png" alt="" width="192" height="192">
+        <img class="glass-trinket glass-sun" src="./assets/decorations/sun.png" alt="" width="192" height="192">
+        <img class="glass-trinket glass-coffee" src="./assets/decorations/coffee.png" alt="" width="192" height="192">
+      </div>
+      <h1>Stained Glass</h1>
+      <p>A little clearer. A little closer.</p>
+    </header>
+    <p id="error" role="alert" hidden></p>
+    <section id="menu-screen" class="panel">
+      <h2>See the bigger picture</h2>
+      <p>Guess the famous image before the panes give it away.</p>
+      <p id="bank-status" class="bank-status" role="status"></p>
+      <label for="name">Your name</label>
+      <input id="name" maxlength="40" value="Player" autocomplete="name">
+      <div class="actions">
+        <button id="solo" type="button">Play solo</button>
+        <button id="host" type="button">Host online</button>
+        <button id="join-menu" type="button" class="secondary">Join online</button>
+      </div>
+      <p class="muted">Online multiplayer for 2+ players, each on their own device.
+        Solo runs locally; keep the local web server running while playing.
+        Online uses manual WebRTC codes, not room-code signaling.</p>
+    </section>
+    <section id="settings-panel" class="panel" aria-labelledby="settings-title">
+      <h2 id="settings-title">Next game settings</h2>
+      <div class="settings-grid">
+        <div><label for="rounds">Rounds</label><input id="rounds" type="number" min="1" max="50" value="4" required></div>
+        <div><label for="seconds">Seconds per stage</label><input id="seconds" type="number" min="2" max="120" value="15" required></div>
+      </div>
+      <p class="muted">Point-sampled glass at ten fixed pane counts:
+        16, 24, 40, 64, 100, 160, 256, 512, 1,024 and 2,048.
+        The original follows as the eleventh scored stage.</p>
+    </section>
+    <section id="join-screen" class="panel" hidden>
+      <h2>Join or reconnect</h2>
+      <form id="join-form">
+        <label for="guest-name">Your name</label><input id="guest-name" maxlength="40" required>
+        <label for="invite-input">Invite from the host</label><textarea id="invite-input" rows="3" required spellcheck="false"></textarea>
+        <button type="submit">Create answer code</button>
+        <button id="join-back" type="button" class="secondary">Back</button>
+      </form>
+      <div id="answer-area" hidden>
+        <label for="answer-output">Send this answer back to the host</label>
+        <textarea id="answer-output" rows="3" readonly spellcheck="false"></textarea>
+        <button data-copy="answer-output" type="button" class="secondary">Copy answer</button>
+        <p class="muted">Waiting for the host to accept your answer.</p>
+      </div>
+    </section>
+    <section id="play-screen" hidden>
+      <p id="category-hint" class="category-hint"></p>
+      <div class="toolbar">
+        <h2 id="round-label"></h2>
+        <span id="timer" role="timer" aria-label="Seconds until next reveal"></span>
+      </div>
+      <div class="image-panel">
+        <p id="loading" role="status">Preparing stained glass for every player...</p>
+        <canvas id="picture" role="img" aria-label="Mystery image" hidden></canvas>
+      </div>
+      <div class="panel">
+        <p id="stage-label"></p>
+        <p id="potential"></p>
+        <h3 id="answer-title" hidden></h3>
+        <p id="image-credit" hidden></p>
+        <form id="guess-form">
+          <label for="guess">What is the image?</label>
+          <input id="guess" maxlength="200" required autocomplete="off" spellcheck="false"
+            placeholder="Type a title or common name">
+          <ul id="guess-results" hidden></ul>
+          <button id="submit-guess" type="submit" disabled>Guess selected answer</button>
+          <p class="muted">Choose from the 125 answers in this category. Fuzzy spelling and aliases are supported;
+            arrows navigate the shortlist and Enter selects an answer.</p>
+        </form>
+        <p id="feedback" role="status"></p>
+        <button id="next-round" type="button" hidden>Next round</button>
+      </div>
+      <ol id="scores" class="players" aria-label="Ranked scores"></ol>
+    </section>
+    <section id="room-screen" class="panel" hidden>
+      <h2 id="room-title">Lobby</h2>
+      <p id="room-summary" role="status"></p>
+      <ul id="roster" class="players" aria-label="Connected players"></ul>
+      <div id="owner-tools" hidden><button id="start-game" type="button">Start game</button></div>
+    </section>
+    <section id="invite-tools" class="panel" hidden>
+      <h2>Invite or reconnect a player</h2>
+      <button id="create-invite" type="button" class="secondary">Create player invite</button>
+      <div id="invite-area" hidden>
+        <label for="invite-output">Send this invite to one player</label>
+        <textarea id="invite-output" rows="3" readonly spellcheck="false"></textarea>
+        <button data-copy="invite-output" type="button" class="secondary">Copy invite</button>
+        <label for="answer-input">Their answer code</label><textarea id="answer-input" rows="3" spellcheck="false"></textarea>
+        <button id="accept-answer" type="button">Accept answer</button>
+      </div>
+      <p class="muted">Use a fresh invite for each player. During a game, only existing seats can reconnect.</p>
+      <div id="transfer-tools" class="actions">
+        <label for="successor">Transfer host to</label><select id="successor"></select>
+        <button id="transfer-host" type="button" class="secondary">Transfer host</button>
+      </div>
+    </section>
+    <section id="session-tools" class="panel" hidden>
+      <p id="connection-status" role="status"></p>
+      <button id="reconnect" type="button" class="secondary" hidden>Reconnect</button>
+      <button id="leave" type="button" class="secondary">Leave game</button>
+    </section>
+    <details class="panel">
+      <summary>How to play and score</summary>
+      <p>The category above the image is your first hint. Type the image's name,
+        then select a fuzzy-matched answer from that category's shortlist.
+        Case, punctuation, accents, aliases and small spelling errors are supported.
+        Wrong guesses cost no points; keep trying.
+        Each player can score once per round.</p>
+      <p>With L total stages (including the original), stage s counting from zero awards
+        floor(1000 &times; (L - s) / (L &times; n)), where n is your place in the
+        round's correct-answer order. The eleven stages give a first correct answer
+        1000, 909, 818, 727, 636, 545, 454, 363, 272, 181 or 90 points.
+        The second correct player gets half
+        the current stage's value, even if the first solved an earlier stage.</p>
+      <p>All stages advance automatically. Each has the same configured interval,
+        including the original. Scores depend on stage and order, not milliseconds.
+        The host's receipt order breaks simultaneous guesses. A round ends early
+        when everyone has solved it. Highest total wins; tied scores share a rank.</p>
+    </details>
+    <footer><a href="./README.md">Game guide</a> &middot;
+      <a href="./BANK-ATTRIBUTION.md">Question image credits</a> &middot;
+      <a href="./ATTRIBUTION.md">Artwork credits</a></footer>
+  </main>
+  <script src="../shared/connection-codes.js"></script>
+  <script src="../shared/peer-ice.js"></script>
+  <script src="../shared/peer-room.js"></script>
+  <script src="../shared/answer-input.js"></script>
+  <script src="./bank.js?v=20261130a"></script>
+  <script src="./glass.js"></script>
+  <script src="./renderer.js"></script>
+  <script src="./game-rules.js?v=20261130a"></script>
+  <script src="./game.js?v=20261130a"></script>
+</body>
+</html>
