@@ -460,6 +460,11 @@ Azure CLI 2.48.1 or later supports `az webapp deploy` using Microsoft Entra
 authentication, so this deployment does not require publishing-password
 authentication.
 
+If the command keeps printing `Starting the site...` but `/healthz` returns
+`{"status":"ok"}` and Log stream shows `Signaling usage`, the app is running.
+Press Ctrl+C to stop the CLI's status polling; the deployment is unaffected.
+Add `--track-status false` to skip that polling next time.
+
 ### 4. Check it
 
 1. Open `https://<default domain>/healthz`. It should show `{"status":"ok"}`.
