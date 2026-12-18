@@ -103,6 +103,18 @@ Some restrictive firewalls and carrier-grade NATs cannot connect directly.
 Invites contain connection metadata and should be shared only with intended
 players. Reloading a tab loses its in-memory reconnect identity.
 
+### Room codes through the relay
+
+Opening the game with `?relay` replaces invite/answer codes with an
+eight-character room code from the [shared signaling service](../shared/README.md).
+The host shares the code or an invite link; joining players connect
+automatically. A guest whose connection drops reconnects automatically while
+both tabs stay open, including after a host transfer. If the relay connection
+itself ends, the host can reopen it for a new code without ending the game.
+Gameplay still travels directly between browsers; the relay only exchanges
+connection details. The service sees room codes, connection metadata and IP
+addresses, but not names, votes or scores.
+
 ## Questions
 
 The bank contains **200 original preference questions**, inspired by familiar

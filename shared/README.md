@@ -21,6 +21,17 @@ The new [signaling-server.js](./signaling-server.js) is a **standalone Socket.IO
 signaling service** with room codes, WebSocket transport and HTTP long-polling
 fallback. Applications opt into this service separately from manual connections.
 
+[relay-room.js](./relay-room.js) (`window.RelayRoom`) connects a `PeerRoom` to
+that service: the host offers a direct WebRTC link to each relay member, so
+players type a room code instead of exchanging invite/answer codes. Gameplay
+still travels directly between browsers. `RelayRoom.fromPage({ room, onChange,
+onError })` returns `null` unless the page URL contains `?relay`; the service
+address comes from [relay-config.js](./relay-config.js). On loopback pages only,
+`?relay=http://127.0.0.1:8766` overrides it for local testing. While a member's
+tab stays open, the host re-offers automatically after a dropped link, including
+after a host transfer. The PeerRoom game ID is also the signaling game ID.
+See [Azure App Service step by step](#azure-app-service-step-by-step).
+
 ## Try it locally
 
 Requires Node.js 18.2 or later and npm. For a new checkout:
@@ -56,10 +67,19 @@ keys, and exposes a **local-only, unprotected** `/dev/ticket` issuer and demo.
 Never publish it through a reverse proxy or tunnel. It refuses configured
 production admission keys. Stop with Ctrl+C.
 
-The service does not serve the games. For later integration tests, serve the
-repository separately, for example with `python3 -m http.server 8000`, and run
-the signaling service alongside it. Local game origins on port 8000 are allowed
-in development mode.
+The service does not serve the games. To test a relay-enabled game, run the
+service with that game's ID and serve the repository separately; local game
+origins on port 8000 are allowed in development mode:
+
+```sh
+SIGNAL_GAMES=anti-affinity-v1 npm --prefix shared run dev
+python3 -m http.server 8000   # in another terminal, from the repository root
+```
+
+Open
+<http://localhost:8000/anti-affinity/index.html?relay=http://127.0.0.1:8766>
+in three tabs: host in one, then join the displayed room code in the others.
+Each IP address may hold five rooms at once, so close old test tabs.
 
 ```sh
 npm --prefix shared test
@@ -142,12 +162,15 @@ game-scoped HMAC-signed JWT ticket**:
 4. The signaling service verifies the signature/scope/expiry and consumes it
    once. It returns a private bearer resume token for that membership.
 
-**There is deliberately no production ticket-minting endpoint here.** An
-anonymous public issuer must have its own issuance limits and block policy.
-The issuer is future trusted-backend work, not something the browser or this
-localhost demo can safely provide for production. The signaling service also
-enforces its own admission and traffic limits. Fully anonymous public games
-cannot prove that a client is your original website.
+**The built-in anonymous issuer is opt-in.** With
+`SIGNAL_PUBLIC_TICKETS=true`, `POST /ticket` accepts
+`{ gameId, action, roomCode? }` from allowed browser origins and returns
+`{ ticket }`. Each request counts against the per-IP handshake limit and
+respects the blocklist and blocked games; `join` tickets require an existing
+room. This authorizes nobody in particular: it only applies the same IP-based
+policy before admission. Fully anonymous public games cannot prove that a
+client is your original website. Replace it with your own trusted issuer if you
+later add accounts or stronger checks.
 
 The issuer can use [signaling-auth.js](./signaling-auth.js). For example, inside
 an already-protected backend endpoint, **after** authorization:
@@ -294,6 +317,8 @@ Use a currently supported Node.js LTS release in production.
 | `HOST` | Bind address, default `127.0.0.1`; managed hosts may require `0.0.0.0` |
 | `PORT` | Listener port, default `8766`; use the host-assigned port on managed services |
 | `SIGNAL_TRUSTED_PROXY_IPS` | Optional comma-separated exact proxy IPs; empty by default |
+| `SIGNAL_CLIENT_IP_HEADER` | Optional header that the platform always overwrites with the client IP, for example `X-Client-IP` on Azure App Service; not with `SIGNAL_TRUSTED_PROXY_IPS` |
+| `SIGNAL_PUBLIC_TICKETS` | `true` enables the anonymous `POST /ticket` issuer; off by default |
 | `SIGNAL_BLOCKLIST_FILE` | Optional private JSON file; reloads without restarting |
 | `SIGNAL_BLOCKLIST_RELOAD_MS` | `5000` |
 | `SIGNAL_MONITOR_MS` | `60000` |
@@ -323,19 +348,21 @@ For a VM, keep the Node listener private and terminate HTTPS at a reverse proxy.
 Forward both WebSocket upgrade requests and long-polling traffic on
 `/socket.io/`; set proxy idle timeouts comfortably above the heartbeat/ping
 window. Restrict direct access with firewall rules. `GET /healthz` is the
-non-sensitive readiness endpoint; production serves no game files or demo.
+non-sensitive readiness endpoint. The service also serves the matching Socket.IO
+browser client at `/socket.io/socket.io.min.js`; production serves no game
+files or demo.
 
 Forwarded IP headers are ignored by default. Trust only explicit proxy IPs and
 ensure that proxy sanitizes/sets forwarding headers. Do not trust all addresses.
 If a managed host cannot supply a stable trusted-proxy boundary, leave this
-unset and apply accurate client-IP rate limits at its trusted edge; the service
-will otherwise rate-limit the proxy address, potentially grouping many players.
+unset. Use `SIGNAL_CLIENT_IP_HEADER` only for a header that the platform's front
+end always sets, overwriting any client-supplied value; otherwise players could
+forge their address. Without either, the service rate-limits the proxy address,
+potentially grouping many players.
 The same trusted source-IP calculation is used for quotas, blocks and monitoring.
 Tune IP budgets for expected shared networks; do not mistake one IP for one user.
 
-Azure App Service or a VM can run the Node process; configure application secrets,
-the port/bind address, HTTPS and WebSocket support as appropriate to the hosting
-mode. Heroku is still available and supports WebSockets; a Node-hosting service
+Azure App Service (below) or a VM can run the Node process. Heroku is still available and supports WebSockets; a Node-hosting service
 must support persistent connections, not merely short-lived request functions.
 Place this package at the deployment root or configure its build/start directory.
 Some free/serverless tiers sleep, restart, or limit connection durations: that
@@ -345,6 +372,123 @@ Start with **one instance**. Multiple instances require sticky routing for
 Socket.IO polling, a suitable shared Socket.IO adapter **and shared application
 room/session/replay/rate-limit state**. Installing a Redis adapter alone does not
 make these in-memory maps shared or persistent.
+
+## Azure App Service step by step
+
+This hosts the service for the games on `https://pelagicgames.github.io`. It
+uses one Linux web app; nothing else in Azure is required.
+
+**Choose a pricing tier.** Basic **B1** is recommended for real play: it allows
+Always On, so rooms are not lost when the app idles. Free **F1** costs nothing
+and suits a trial, but it sleeps when idle (dropping in-memory rooms), allows
+only 5 WebSocket connections per instance and has daily CPU and bandwidth
+quotas. Switching is quick: App Service plan, **Scale up**, choose a tier,
+**Select**. It restarts the app, which ends open rooms.
+
+### 1. Create the web app
+
+1. In the [Azure portal](https://portal.azure.com), choose **Create a resource**,
+   then **Web App**, then **Create**. Choose the plain **Web app**, not **Static
+   web app** (it can't run a persistent server or hold WebSocket connections),
+   **Custom web app** or **Web app for managed instance**.
+2. **Basics**:
+   - **Resource group**: **Create new**, for example `multiplayer-relay`.
+   - **Name**: for example `pelagic-relay`.
+   - **Publish**: **Code**. **Runtime stack**: the newest **Node LTS** offered.
+     **Operating System**: **Linux**. **Region**: one near your players.
+   - **Pricing plan**: **Create new** Linux plan, then pick **Basic B1** (or
+     **Free F1** for a trial).
+3. Don't create a database; the service keeps rooms in memory. Leave
+   **Deployment** (no continuous deployment) and **Networking** (public
+   access on) as they are. On **Monitoring**, Application Insights is optional.
+4. **Review + create**, then **Create**. When it finishes, **Go to resource**.
+5. On **Overview**, copy the **Default domain**, for example
+   `pelagic-relay-abc123.westeurope-01.azurewebsites.net`. The service URL below
+   is `https://` plus that domain, with no trailing slash.
+
+### 2. Configure it
+
+1. Generate a signing key. In the portal's **Cloud Shell** (the `>_` icon; choose
+   **Bash**), run:
+
+   ```sh
+   node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
+   ```
+
+   Treat the output as a secret: don't commit it or paste it anywhere else.
+2. **Settings, Environment variables, App settings**. Add each setting, then
+   **Apply** and confirm the restart:
+
+   | Name | Value |
+   | --- | --- |
+   | `HOST` | `0.0.0.0` |
+   | `SIGNAL_ADMISSION_KEYS` | `{"anti-affinity-v1":"<the generated key>"}` |
+   | `SIGNAL_ALLOWED_ORIGINS` | `https://pelagicgames.github.io` |
+   | `SIGNAL_PUBLIC_TICKETS` | `true` |
+   | `SIGNAL_CLIENT_IP_HEADER` | `X-Client-IP` |
+
+   Don't set `PORT`; App Service provides it. When more games use the relay,
+   add their game IDs to `SIGNAL_ADMISSION_KEYS`, each with its own key.
+3. **Settings, Configuration, General settings**: turn **Always on** on (not
+   available on F1), keep **HTTPS only** on, and select **Apply**.
+   [WebSockets are always enabled on Linux App Service](https://learn.microsoft.com/en-us/troubleshoot/azure/app-service/faqs-app-service-linux-new),
+   so there is no toggle. Under **Stack settings**, set **Startup Command**
+   to `npm start` and apply the change.
+4. Optional: **Monitoring, Health check**: enable it with path `/healthz`.
+5. On the web app's **Overview**, check **Hosting**: **Instance Count** should
+   be **1** with **Basic (B1)**. No scaling change is needed. Keep it at one
+   instance because rooms live in one process's memory.
+
+### 3. Deploy the service
+
+After pushing this repository to GitHub, in **Cloud Shell** (Bash):
+
+```sh
+git clone --depth 1 https://github.com/PelagicGames/multiplayer.git
+cd multiplayer/shared
+npm ci --omit=dev
+zip -qr ../relay.zip . -x '*.test.js'
+az webapp deploy --resource-group multiplayer-relay --name pelagic-relay \
+  --src-path ../relay.zip --type zip
+```
+
+Use your own resource group and app names. To redeploy later, run
+`git -C ~/multiplayer pull` and repeat the last four commands.
+
+If the portal says basic authentication is disabled, leave it disabled.
+Azure CLI 2.48.1 or later supports `az webapp deploy` using Microsoft Entra
+authentication, so this deployment does not require publishing-password
+authentication.
+
+### 4. Check it
+
+1. Open `https://<default domain>/healthz`. It should show `{"status":"ok"}`.
+   The first request after a restart can take a minute.
+2. **Monitoring, Log stream** should show `Signaling server listening on
+   0.0.0.0:…` and `Anonymous public ticket issuer is enabled`. If it shows an
+   error, fix the named setting. (If prompted, enable **App Service logs,
+   Application logging, File System** first.)
+
+### 5. Point the games at it
+
+1. Set the service URL in [relay-config.js](./relay-config.js):
+   `url: "https://<default domain>"`. Commit and push.
+2. Once GitHub Pages updates, open
+   <https://pelagicgames.github.io/multiplayer/anti-affinity/index.html?relay>
+   on three devices (ideally including one on mobile data). Host on one; join
+   the room code (or use **Copy invite link**) on the others. Play a round,
+   then test a host transfer between games.
+
+The service URL is public once committed. The service's origin allowlist,
+limits and blocklist still apply.
+
+### Running costs and cleanup
+
+B1 is billed hourly while the plan exists, even if stopped; F1 is free.
+Bandwidth for signaling is small because gameplay doesn't pass through the
+service. To remove everything, delete the `multiplayer-relay` resource group.
+To pause public access without deleting, stop the web app; games then show the
+relay as unreachable and manual invite codes still work.
 
 ## Protocol for later integration
 
@@ -399,6 +543,8 @@ shows one simple pattern, not a production game-recovery implementation.
 - [Socket.IO: multiple nodes, polling and sticky sessions](https://socket.io/docs/v4/using-multiple-nodes/)
 - [Heroku WebSocket support](https://devcenter.heroku.com/articles/websockets)
 - [Azure App Service configuration](https://learn.microsoft.com/en-us/azure/app-service/configure-common)
+- [Azure App Service: deploy a ZIP package](https://learn.microsoft.com/en-us/azure/app-service/deploy-zip)
+- [Azure App Service limits](https://learn.microsoft.com/en-us/azure/azure-resource-manager/management/azure-subscription-service-limits#app-service-limits)
 
 GitHub Copilot assisted with implementation, documentation and testing.
 The repository [license](../LICENSE.md) applies.

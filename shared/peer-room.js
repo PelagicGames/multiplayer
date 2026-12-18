@@ -137,11 +137,13 @@
       return this.receive(link, message);
     }
 
-    async createInvite() {
+    // Raw offers let other introducers (codes or a signaling service) share one invite lifecycle.
+    async createOffer(relayId) {
       if (this.role !== "host" || this.busy) throw new Error("Only the current host can create an invite.");
       const id = identifier(`invite-${this.gameId}`);
       const connection = new RTCPeerConnection(rtcConfig);
       const link = this.attach(connection, connection.createDataChannel(this.gameId, { ordered: true }));
+      link.relayId = relayId;
       const entry = { link, answered: false, expiry: setTimeout(() => {
         this.cancelInvite(id);
         this.onError(new Error("An unused invite expired. Create a fresh one."));
@@ -151,9 +153,17 @@
         await connection.setLocalDescription(await connection.createOffer());
         await window.PeerIce.waitForIce(connection);
         if (this.pending.get(id) !== entry) throw new Error("The invite was cancelled.");
-        const code = await window.ConnectionCodes.encode({
-          version: 3, kind: "invite", inviteId: id, description: connection.localDescription.toJSON()
-        });
+        return { id, description: connection.localDescription.toJSON() };
+      } catch (error) {
+        this.cancelInvite(id);
+        throw error;
+      }
+    }
+
+    async createInvite() {
+      const { id, description } = await this.createOffer();
+      try {
+        const code = await window.ConnectionCodes.encode({ version: 3, kind: "invite", inviteId: id, description });
         return { id, code };
       } catch (error) {
         this.cancelInvite(id);
@@ -173,22 +183,36 @@
       for (const id of this.pending.keys()) this.cancelInvite(id);
     }
 
-    async acceptAnswer(code) {
+    async applyAnswer(id, description) {
       if (this.role !== "host" || this.busy) throw new Error("Hosting is not ready to accept answers.");
-      const answer = await window.ConnectionCodes.decode(code, "answer");
-      const entry = this.pending.get(answer.inviteId);
+      const entry = this.pending.get(id);
       if (!entry || entry.answered) throw new Error("This invite is no longer waiting for an answer.");
-      await entry.link.connection.setRemoteDescription(answer.description);
+      await entry.link.connection.setRemoteDescription(description);
       entry.answered = true;
     }
 
+    async acceptAnswer(code) {
+      if (this.role !== "host" || this.busy) throw new Error("Hosting is not ready to accept answers.");
+      const answer = await window.ConnectionCodes.decode(code, "answer");
+      await this.applyAnswer(answer.inviteId, answer.description);
+    }
+
     async join(name, code) {
-      const cleaned = cleanName(name);
-      if (!cleaned) throw new Error("Enter your name.");
+      if (!cleanName(name)) throw new Error("Enter your name.");
       const invite = await window.ConnectionCodes.decode(code, "invite");
       if (!invite.inviteId.startsWith(`invite-${this.gameId}-`)) {
         throw new Error("This invite is for a different game.");
       }
+      const description = await this.answerOffer(name, invite.description);
+      return window.ConnectionCodes.encode({
+        version: 3, kind: "answer", inviteId: invite.inviteId, description
+      }, { version: invite.version });
+    }
+
+    async answerOffer(name, offer) {
+      const cleaned = cleanName(name);
+      if (!cleaned) throw new Error("Enter your name.");
+      if (!signal(offer, "offer")) throw new Error("Invalid host offer.");
       // Retain in-memory identity/token when reconnecting the same tab to its existing seat.
       const reconnecting = this.role === "guest";
       this.dispose();
@@ -200,7 +224,7 @@
       this.role = "guest";
       const connection = new RTCPeerConnection(rtcConfig);
       connection.addEventListener("datachannel", ({ channel }) => {
-        if (this.role !== "guest") return;
+        if (this.role !== "guest" || this.joiningConnection !== connection) return;
         this.hostLink = this.attach(connection, channel);
         channel.addEventListener("open", () => {
           this.send(this.hostLink, { type: "hello", id: this.id, token: this.token, name: this.name });
@@ -210,12 +234,10 @@
       }, { once: true });
       this.joiningConnection = connection;
       try {
-        await connection.setRemoteDescription(invite.description);
+        await connection.setRemoteDescription(offer);
         await connection.setLocalDescription(await connection.createAnswer());
         await window.PeerIce.waitForIce(connection);
-        return await window.ConnectionCodes.encode({
-          version: 3, kind: "answer", inviteId: invite.inviteId, description: connection.localDescription.toJSON()
-        }, { version: invite.version });
+        return connection.localDescription.toJSON();
       } catch (error) {
         connection.close();
         throw error;
@@ -310,7 +332,8 @@
         && new Set(roster.map((player) => player?.id)).size === roster.length
         && roster.every((player) => object(player) && typeof player.id === "string"
           && player.id.length <= 100 && cleanName(player.name) === player.name
-          && player.name.length > 0 && typeof player.connected === "boolean")
+          && player.name.length > 0 && typeof player.connected === "boolean"
+          && (player.relayId === undefined || (typeof player.relayId === "string" && player.relayId.length <= 100)))
         && roster.some((player) => player.id === hostId && player.connected);
     }
 
@@ -329,6 +352,8 @@
       oldLink?.connection.close();
       if (previous) previous.connected = true;
       else this.roster.push({ id: link.id, name: cleanName(message.name), connected: true });
+      const player = this.roster.find((entry) => entry.id === link.id);
+      if (link.relayId) player.relayId = link.relayId;
       this.tokens.set(link.id, message.token);
       for (const [id, entry] of this.pending) {
         if (entry.link === link) {
@@ -358,6 +383,15 @@
         this.onError(new Error("The host connection was lost. Keep this tab open and ask the host for a new invite to reconnect."));
         this.onStatus();
       }
+    }
+
+    // Signaling member ID for this tab's own seat; relayed hosts use it to recognise linked members.
+    setRelayId(relayId) {
+      this.relayId = relayId;
+      const own = this.roster.find((player) => player.id === this.id);
+      if (!own || own.relayId === relayId) return;
+      own.relayId = relayId;
+      if (this.role === "host") this.broadcastRoster();
     }
 
     removePlayer(id) {

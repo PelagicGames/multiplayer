@@ -1,0 +1,74 @@
+<!doctype html>
+<!-- Copyright (C) 2026 Pelagic Games -->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#fbf5ed">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Relay Games | Pelagic Games</title>
+  <link rel="stylesheet" href="../anti-affinity/choice-scenes.css?v=20261128a">
+  <link rel="stylesheet" href="../styles.css?v=20261129a">
+</head>
+<body>
+  <main>
+    <header class="intro">
+      <p class="eyebrow"><span aria-hidden="true">&#10022;</span> Pelagic Games</p>
+      <h1>Relay Games</h1>
+      <p class="game-description">Join with a short room code instead of swapping invite codes. Game moves still travel directly between players; the relay only introduces them.</p>
+      <p class="game-description" id="relay-health" role="status">Checking the relay…</p>
+    </header>
+
+    <nav aria-label="Relay-enabled games">
+      <a class="game-card affinity-card" href="../anti-affinity/index.html?relay">
+        <div class="game-art affinity-art" aria-hidden="true">
+          <div class="choice-scene scene-pizza">
+            <div class="choice-bubble">
+              <img src="../anti-affinity/assets/twemoji/1f355.svg" alt="">
+            </div>
+            <div class="choice-bubble solo-choice">
+              <img src="../anti-affinity/assets/twemoji/1f355.svg" alt="">
+              <img src="../anti-affinity/assets/twemoji/1f34d.svg" alt="">
+              <img src="../anti-affinity/assets/twemoji/1f344.svg" alt="">
+            </div>
+            <div class="crowd-faces">
+              <img src="../anti-affinity/assets/twemoji/1f632.svg" alt="">
+              <img src="../anti-affinity/assets/twemoji/1f928.svg" alt="">
+              <img src="../anti-affinity/assets/twemoji/1f632.svg" alt="">
+            </div>
+            <img class="solo-face" src="../anti-affinity/assets/twemoji/1f929.svg" alt="">
+            <img class="scene-confetti" src="../anti-affinity/assets/twemoji/1f389.svg" alt="">
+            <img class="scene-sparkles" src="../anti-affinity/assets/twemoji/2728.svg" alt="">
+          </div>
+          <span class="art-caption">A little less alike.</span>
+        </div>
+        <div class="game-copy">
+          <p class="game-kicker">Choose against the crowd</p>
+          <h2>Anti-Affinity</h2>
+          <p class="game-description">Same question. Different instincts. Matching other players costs points, so keep your own company.</p>
+          <ul class="game-modes" aria-label="Ways to play"><li>Room codes</li><li>3+ players</li><li>No copy-paste</li></ul>
+          <span class="play-link">Let's play <span aria-hidden="true">&#8594;</span></span>
+        </div>
+      </a>
+    </nav>
+
+    <footer>
+      <p>More games will join the relay soon. <a href="../index.html">All games</a></p>
+    </footer>
+  </main>
+  <script src="../shared/relay-config.js?v=20261218a"></script>
+  <script>
+    (async () => {
+      const status = document.getElementById("relay-health");
+      const url = window.RelayConfig?.url;
+      if (!url) { status.textContent = "The relay isn't configured yet (set shared/relay-config.js)."; return; }
+      try {
+        const response = await fetch(`${url}/healthz`, { cache: "no-store", signal: AbortSignal.timeout(20000) });
+        status.textContent = response.ok ? "Relay online." : `Relay unavailable (HTTP ${response.status}).`;
+      } catch {
+        status.textContent = "Relay unreachable right now. It may be waking up; refresh in a minute.";
+      }
+    })();
+  </script>
+</body>
+</html>

@@ -52,6 +52,7 @@ async function fixture(t, options = {}) {
     now: () => time, limits: { sweepMs: 5, signalAckMs: 50, ...options.limits },
     development: options.development || false,
     blocklistFile: options.blocklistFile, trustedProxyIps: options.trustedProxyIps || [],
+    clientIpHeader: options.clientIpHeader, publicTickets: options.publicTickets || false,
     logger: { info: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) }
   });
   await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
@@ -276,6 +277,40 @@ test("the development issuer/demo are local-only and absent in production", asyn
   assert.equal((await fetch(`${dev.url}/signaling-auth.js`)).status, 404);
   assert.throws(() => environmentConfig({ HOST: "0.0.0.0" }, true), /loopback/);
   assert.throws(() => environmentConfig({ SIGNAL_ADMISSION_KEYS: "{}" }, true), /production admission keys/);
+});
+
+test("the opt-in public issuer is origin-checked, rate-limited and reports missing rooms", async (t) => {
+  const f = await fixture(t, { publicTickets: true, limits: { handshakesPerMinute: 4 } });
+  const request = (body, headers = { Origin: origin }) => fetch(`${f.url}/ticket`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body)
+  });
+  assert.equal((await fetch(`${f.url}/ticket`, { method: "OPTIONS", headers: { Origin: origin } })).status, 204);
+  assert.equal((await request({ gameId: "alpha", action: "create" }, {})).status, 403);
+  assert.equal((await request({ gameId: "alpha", action: "create" }, { Origin: "https://attacker.example" })).status, 403);
+  const created = await f.connect({ ticket: (await (await request({ gameId: "alpha", action: "create" })).json()).ticket });
+  const missing = await request({ gameId: "alpha", action: "join", roomCode: "ABCDEFGH" });
+  assert.equal((await missing.json()).code, "room_missing");
+  const joined = await request({ gameId: "alpha", action: "join", roomCode: created.welcome.code });
+  assert.equal(joined.status, 200);
+  assert.equal((await request({ gameId: "alpha", action: "create" })).status, 429);
+  assert.equal((await fetch(`${f.url}/dev/ticket`, { method: "POST" })).status, 404);
+  assert.match(await (await fetch(`${f.url}/socket.io/socket.io.min.js`)).text(), /Socket\.IO/);
+});
+
+test("a platform client-IP header replaces the socket address for quotas, including port-suffixed values", async (t) => {
+  assert.throws(() => createSignalingServer({ admissionKeys: testKeys, allowedOrigins: [origin],
+    clientIpHeader: "x-client-ip", trustedProxyIps: ["127.0.0.1"] }), /not both/);
+  const f = await fixture(t, { clientIpHeader: "X-Client-IP", limits: { maxRoomsPerIp: 1 } });
+  const as = (ip) => ({ extraHeaders: { Origin: origin, "X-Client-IP": ip } });
+  await f.connect({}, as("192.0.2.1"));
+  await assert.rejects(f.connect({}, as("192.0.2.1:50000")), /room-creation capacity/);
+  await f.connect({}, as("[2001:db8::1]:443"));
+  await assert.rejects(f.connect({}, as("not-an-ip")));
+  assert(f.app.getMetrics().topIps.some((row) => row.ip === "2001:db8::1"));
+  assert.equal((await fetch(`${f.url}/healthz`)).status, 200);
+  assert.equal(environmentConfig({ SIGNAL_ADMISSION_KEYS: JSON.stringify(testKeys), SIGNAL_PUBLIC_TICKETS: "true",
+    SIGNAL_CLIENT_IP_HEADER: "X-Client-IP" }).clientIpHeader, "X-Client-IP");
+  assert.throws(() => environmentConfig({ SIGNAL_ADMISSION_KEYS: "{}", SIGNAL_PUBLIC_TICKETS: "yes" }), /true or false/);
 });
 
 test("IP room/session quotas survive creator departure and constrain identity migration", async (t) => {

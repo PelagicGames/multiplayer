@@ -59,6 +59,20 @@ test("introductions enforce open-lobby membership and protect reconnect identiti
   assert.equal(room.roster.length, 2);
 });
 
+test("relay member IDs come from the host's own offer and follow reconnects", () => {
+  const { room, link } = fixture();
+  Object.assign(room, { role: "host", hostId: "host", id: "host", epoch: 1 });
+  room.roster = [{ id: "host", name: "Host", connected: true }];
+  room.setRelayId("relay-host");
+  const first = Object.assign(link(null), { relayId: "relay-a" });
+  room.hello(first, { type: "hello", id: "guest", token: "secret", name: "Guest", relayId: "spoofed" });
+  assert.deepEqual(room.roster.map((player) => player.relayId), ["relay-host", "relay-a"]);
+  room.hello(Object.assign(link(null), { relayId: "relay-b" }), { type: "hello", id: "guest", token: "secret", name: "Guest" });
+  assert.equal(room.roster[1].relayId, "relay-b");
+  assert(room.validRoster(room.roster, "host"));
+  assert(!room.validRoster([{ id: "host", name: "Host", connected: true, relayId: "x".repeat(101) }], "host"));
+});
+
 test("transfer waits for all required acknowledgements and leaves the old topology intact on abort", () => {
   const { room, link, errors } = fixture();
   room.role = "host";

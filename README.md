@@ -22,8 +22,10 @@ This is a generic repository for multiplayer game prototypes.
 ## Shared networking
 
 See [shared/README.md](./shared/README.md) for the standalone room-code signaling
-service, localhost test page, and deployment/access-control guidance.
-The games still use manual WebRTC codes; signaling integration is future work.
+service, localhost test page, and deployment/access-control guidance, including
+step-by-step Azure App Service setup. The games use manual WebRTC codes by
+default. Anti-Affinity can also use room codes through the service; the other
+games will follow.
 
 ## Acknowledgements
 

@@ -50,6 +50,16 @@
     onError: error
   });
 
+  // Opened with ?relay: room codes through the signaling service replace manual invite codes.
+  let relay = null;
+  try { relay = window.RelayRoom?.fromPage({ room, onChange: render, onError: error }) || null; }
+  catch (cause) { error(cause); }
+  const relayStates = {
+    idle: "Not connected to the relay.", connecting: "Connecting to the relay…",
+    connected: "Relay connected.", reconnecting: "Relay connection interrupted; retrying…",
+    ended: "The relay room closed."
+  };
+
   // All changes to the authoritative game happen here, never in a guest's rendering code.
   function rosterChanged() {
     if (room.role !== "host") { render(); return; }
@@ -271,9 +281,30 @@
       : room.role === "host" ? "You are the host." : `${room.roster.find((player) => player.id === room.hostId)?.name || "The host"} controls the next round and lobby.`;
   }
 
+  function renderRelay() {
+    if (!relay) return;
+    const live = ["connecting", "connected", "reconnecting"].includes(relay.state);
+    $("relay-panel").hidden = !room.role;
+    $("relay-code").textContent = relay.code || "—";
+    $("relay-copy").disabled = !relay.connected;
+    $("relay-reopen").hidden = room.role !== "host" || live;
+    $("relay-status").textContent = `${relayStates[relay.state]}${room.role === "host" && relay.connected
+      ? " Players who enter this code connect automatically; new players join between games." : ""}`;
+    $("relay-wait").hidden = !joining || !live;
+    $("relay-wait").textContent = !relay.connected ? relayStates[relay.state]
+      : room.role ? "Connecting directly to the host…" : `Joined room ${relay.code}. Waiting for the host to connect you…`;
+    $("reconnect-help").textContent = relay.connected
+      ? "Reconnecting automatically through the relay. Keep this tab open to keep your score."
+      : "Enter the room code (ask the host for a new one if it changed), then rejoin to keep your score.";
+    $("relay-rejoin").hidden = relay.connected;
+    $("reconnect").hidden = relay.connected;
+    if (!$("rejoin-code").value) $("rejoin-code").value = relay.code;
+  }
+
   function render() {
+    renderRelay();
     $("reconnect-tools").hidden = room.role !== "guest" || room.online;
-    $("active-invite-tools").hidden = room.role !== "host" || !visible || visible.phase === "over";
+    $("active-invite-tools").hidden = relay || room.role !== "host" || !visible || visible.phase === "over";
     $("connection-status").textContent = room.role ? room.busy ? "Host transfer in progress…"
       : room.online ? "Peer room connected." : "Waiting for a host connection…" : "";
     if (!room.role || joining) return;
@@ -293,6 +324,7 @@
   $("join-menu").addEventListener("click", () => { clearError(); show("join"); $("guest-name").focus(); });
   document.querySelectorAll(".menu-back").forEach((button) => button.addEventListener("click", () => {
     joining = false;
+    if (relay && !room.role) relay.leave().catch(error);
     if (room.role) render();
     else show("menu");
   }));
@@ -305,6 +337,7 @@
       serial = 0;
       received = { epoch: 0, serial: 0 };
       room.host($("host-name").value);
+      return relay?.create();
     }, event.submitter);
   });
   $("join-form").addEventListener("submit", (event) => {
@@ -313,6 +346,11 @@
       joining = true;
       received = { epoch: 0, serial: 0 };
       if (!room.role) visible = null;
+      if (relay) {
+        try { await relay.join($("room-code-input").value, $("guest-name").value); }
+        catch (cause) { joining = false; throw cause; }
+        return;
+      }
       const code = await room.join($("guest-name").value, $("invite-input").value);
       $("answer-output").value = code;
       $("answer-area").hidden = false;
@@ -377,6 +415,10 @@
     }
   })));
   $("reconnect").addEventListener("click", () => {
+    if (relay) {
+      run(() => relay.join($("rejoin-code").value, room.name));
+      return;
+    }
     joining = true;
     $("guest-name").value = room.name;
     $("answer-area").hidden = true;
@@ -392,6 +434,31 @@
     await navigator.clipboard.writeText(field.value);
     $("connection-status").textContent = "Code copied.";
   })));
+  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(), event.currentTarget));
+  $("relay-copy").addEventListener("click", () => run(async () => {
+    const link = relay.shareUrl();
+    if (!navigator.clipboard) throw new Error(`Clipboard access is unavailable. Share this link: ${link}`);
+    await navigator.clipboard.writeText(link);
+    $("connection-status").textContent = "Invite link copied.";
+  }));
+  if (relay) {
+    $("manual-note").hidden = true;
+    $("relay-note").hidden = false;
+    $("invite-join").hidden = true;
+    $("invite-input").required = false;
+    $("relay-join").hidden = false;
+    $("room-code-input").required = true;
+    $("join-submit").textContent = "Join room";
+    $("create-invite").hidden = true;
+    $("invite-area").hidden = true;
+    $("invite-help").textContent = "Share the room code or invite link. Disconnected players reconnect automatically while their tab stays open.";
+    $("back-link").href = "../relay/index.html";
+    const code = new URLSearchParams(location.search).get("room");
+    if (code) {
+      $("room-code-input").value = code;
+      show("join");
+    }
+  }
   setInterval(updateTimer, 250);
-  window.addEventListener("pagehide", () => { clearTimeout(roundTimeout); room.dispose(); });
+  window.addEventListener("pagehide", () => { clearTimeout(roundTimeout); relay?.disconnect(); room.dispose(); });
 })();

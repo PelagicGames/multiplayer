@@ -8,12 +8,12 @@
   <meta name="description" content="An online preference game where matching the crowd costs points.">
   <title>Anti-Affinity | Pelagic Games</title>
   <link rel="stylesheet" href="./choice-scenes.css?v=20261128a">
-  <link rel="stylesheet" href="./styles.css?v=20261128a">
+  <link rel="stylesheet" href="./styles.css?v=20261218a">
 </head>
 <body>
   <main>
     <header>
-      <a href="../index.html" class="back-link">&#8592; All games</a>
+      <a href="../index.html" class="back-link" id="back-link">&#8592; All games</a>
       <h1>Anti-Affinity</h1>
       <p class="tagline">Choose apart. Stay ahead.</p>
       <div class="edge-scenes" aria-hidden="true">
@@ -100,9 +100,12 @@
         <button id="host-menu" type="button">Host a game</button>
         <button id="join-menu" class="secondary" type="button">Join a game</button>
       </div>
-      <p class="muted">3 or more players, each on their own device. No configured player
+      <p class="muted" id="manual-note">3 or more players, each on their own device. No configured player
         limit. Manual WebRTC codes; some restricted networks cannot connect.
         Keep this tab open. No accounts or game server.</p>
+      <p class="muted" id="relay-note" hidden>3 or more players, each on their own device. A relay
+        server introduces players by room code; gameplay stays peer-to-peer. Some restricted
+        networks cannot connect. Keep this tab open. No accounts.</p>
     </section>
 
     <section class="panel" id="host-screen" hidden aria-labelledby="host-title">
@@ -127,10 +130,18 @@
       <form id="join-form">
         <label for="guest-name">Your name</label>
         <input id="guest-name" maxlength="40" required autocomplete="name">
-        <label for="invite-input">Invite code from the host</label>
-        <textarea id="invite-input" rows="4" required spellcheck="false"></textarea>
-        <button type="submit">Create answer code</button>
+        <div id="invite-join">
+          <label for="invite-input">Invite code from the host</label>
+          <textarea id="invite-input" rows="4" required spellcheck="false"></textarea>
+        </div>
+        <div id="relay-join" hidden>
+          <label for="room-code-input">Room code from the host</label>
+          <input id="room-code-input" class="room-code-input" maxlength="12" autocomplete="off"
+            autocapitalize="characters" spellcheck="false">
+        </div>
+        <button id="join-submit" type="submit">Create answer code</button>
       </form>
+      <p id="relay-wait" class="muted" role="status" hidden></p>
       <div id="answer-area" hidden>
         <label for="answer-output">Send this answer code back to the host</label>
         <textarea id="answer-output" rows="4" readonly spellcheck="false"></textarea>
@@ -190,7 +201,7 @@
             <textarea id="answer-input" rows="4" spellcheck="false"></textarea>
             <button id="accept-answer" type="button">Accept answer</button>
           </div>
-          <p class="muted">Use a fresh invite for each player. New players join between games.
+          <p class="muted" id="invite-help">Use a fresh invite for each player. New players join between games.
             A disconnected player can reconnect to their seat during a game using a new invite.</p>
           <div class="actions">
             <label for="successor">Transfer host to</label>
@@ -204,7 +215,12 @@
     </section>
 
     <div class="panel" id="reconnect-tools" hidden>
-      <p>Ask the current host for a new invite. Reconnect from this tab to keep your score.</p>
+      <p id="reconnect-help">Ask the current host for a new invite. Reconnect from this tab to keep your score.</p>
+      <div id="relay-rejoin" hidden>
+        <label for="rejoin-code">Room code</label>
+        <input id="rejoin-code" class="room-code-input" maxlength="12" autocomplete="off"
+          autocapitalize="characters" spellcheck="false">
+      </div>
       <button id="reconnect" type="button">Reconnect</button>
     </div>
     <div id="active-invite-tools" class="panel" hidden>
@@ -218,6 +234,15 @@
         <textarea id="active-answer-input" rows="3" spellcheck="false"></textarea>
         <button id="active-accept-answer" type="button">Accept reconnect answer</button>
       </div>
+    </div>
+    <div class="panel" id="relay-panel" hidden>
+      <p class="eyebrow">Room code</p>
+      <p class="room-code" id="relay-code">&#8212;</p>
+      <div class="actions">
+        <button id="relay-copy" class="secondary" type="button">Copy invite link</button>
+        <button id="relay-reopen" class="secondary" type="button" hidden>Open a new room code</button>
+      </div>
+      <p id="relay-status" class="muted" role="status"></p>
     </div>
     <p id="connection-status" class="muted" role="status"></p>
 
@@ -243,6 +268,8 @@
   <script src="../shared/connection-codes.js?v=20261128"></script>
   <script src="../shared/peer-ice.js"></script>
   <script src="../shared/peer-room.js"></script>
+  <script src="../shared/relay-config.js"></script>
+  <script src="../shared/relay-room.js"></script>
   <script src="./questions.js"></script>
   <script src="./game-rules.js"></script>
   <script src="./game.js"></script>

@@ -95,8 +95,8 @@ function readJson(request) {
 
 // Each member owns a leased session, not the room. No creator/host has special authority.
 function createSignalingServer({
-  admissionKeys, allowedOrigins = [], development = false, trustedProxyIps = [],
-  limits: overrides = {}, blocklistFile, now = Date.now, logger = console
+  admissionKeys, allowedOrigins = [], development = false, trustedProxyIps = [], clientIpHeader,
+  publicTickets = false, limits: overrides = {}, blocklistFile, now = Date.now, logger = console
 }) {
   if (!object(admissionKeys) || !Object.keys(admissionKeys).length) {
     throw new Error("Configure at least one game admission key.");
@@ -121,6 +121,12 @@ function createSignalingServer({
     throw new Error("Trusted proxy addresses must be explicit IP addresses.");
   }
   const proxies = new Set(trustedProxyIps.map(normalizeIp));
+  if (clientIpHeader !== undefined && (typeof clientIpHeader !== "string"
+    || !/^[a-z0-9-]{1,64}$/i.test(clientIpHeader) || proxies.size)) {
+    throw new Error("Configure either a client-IP header name or trusted proxy addresses, not both.");
+  }
+  const ipHeader = clientIpHeader?.toLowerCase();
+  if (typeof publicTickets !== "boolean") throw new Error("publicTickets must be true or false.");
   const limits = { ...defaults, ...overrides };
   if (Object.keys(overrides).some((key) => !Object.hasOwn(defaults, key))
     || Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1)
@@ -197,6 +203,15 @@ function createSignalingServer({
   }
   function clientIp(request) {
     const remote = normalizeIp(request.socket.remoteAddress);
+    if (ipHeader) {
+      // The platform edge overwrites this header; absent means an internal platform probe.
+      const value = request.headers[ipHeader];
+      if (value === undefined) return remote;
+      const match = typeof value === "string" && /^\[?([0-9a-f.:]+?)\]?(?::\d{1,5})?$/i.exec(value.trim());
+      const candidate = match && (net.isIP(value.trim()) ? value.trim() : match[1]);
+      if (!candidate || !net.isIP(candidate)) refuse("invalid_request", "Invalid client address information.");
+      return normalizeIp(candidate);
+    }
     if (!proxies.has(remote)) return remote;
     const forwarded = request.headers["x-forwarded-for"];
     if (!forwarded) return remote;
@@ -409,23 +424,32 @@ function createSignalingServer({
         refuse("origin_denied", "Origin not allowed.");
       }
       const url = new URL(request.url, "http://signaling.invalid");
+      const ticketPath = (development && url.pathname === "/dev/ticket")
+        || ((development || publicTickets) && url.pathname === "/ticket");
       if (request.method === "GET" && url.pathname === "/healthz") {
         json(response, 200, { status: "ok" }, origin);
-      } else if (development && request.method === "OPTIONS" && url.pathname === "/dev/ticket") {
+      } else if (ticketPath && request.method === "OPTIONS") {
         response.writeHead(204, {
           "Access-Control-Allow-Origin": origin || "", "Access-Control-Allow-Methods": "POST",
-          "Access-Control-Allow-Headers": "Content-Type", Vary: "Origin", "Cache-Control": "no-store"
+          "Access-Control-Allow-Headers": "Content-Type", "Access-Control-Max-Age": "600",
+          Vary: "Origin", "Cache-Control": "no-store"
         });
         response.end();
-      } else if (development && request.method === "POST" && url.pathname === "/dev/ticket") {
+      } else if (ticketPath && request.method === "POST") {
+        // The anonymous issuer shares the handshake budget and blocklist with Socket.IO admission.
+        if (!development && !origin) refuse("origin_denied", "Origin required.");
         chargeIp(request, ip);
         const body = await readJson(request);
         if (!keys.has(body.gameId)) refuse("unauthorized", "Unknown game.");
         allowGame(body.gameId);
+        if (body.action === "join" && typeof body.roomCode === "string" && roomPattern.test(body.roomCode)
+          && !rooms.has(`room:${body.gameId}:${body.roomCode}`)) {
+          refuse("room_missing", "That room does not exist or has expired. Check the code with the host.");
+        }
         let ticket;
         try { ticket = createAdmissionTicket({ key: keys.get(body.gameId), gameId: body.gameId,
           action: body.action, roomCode: body.roomCode, now: now() }); }
-        catch { refuse("invalid_request", "Invalid development ticket request."); }
+        catch { refuse("invalid_request", "Invalid ticket request."); }
         json(response, 200, { ticket }, origin);
       } else if (development && request.method === "GET" && ["/", "/demo", "/peer-ice.js"].includes(url.pathname)) {
         const file = url.pathname === "/peer-ice.js" ? "peer-ice.js" : "signaling-demo.html";
@@ -446,7 +470,8 @@ function createSignalingServer({
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 5000;
   const io = new Server(server, {
-    serveClient: development, maxHttpBufferSize: 64 * 1024,
+    // Relay-mode game pages load the matching browser client from this service.
+    serveClient: true, maxHttpBufferSize: 64 * 1024,
     perMessageDeflate: false, httpCompression: false, connectTimeout: 5000,
     pingInterval: limits.heartbeatMs, pingTimeout: 20000,
     cors: { origin: (origin, callback) => callback(null, originAllowed(origin) ? origin || true : false) },
@@ -696,7 +721,9 @@ function environmentConfig(env = process.env, development = false) {
     monitorMs: "SIGNAL_MONITOR_MS", blocklistReloadMs: "SIGNAL_BLOCKLIST_RELOAD_MS",
     rejectionLogsPerMinute: "SIGNAL_REJECTION_LOGS_PER_MINUTE"
   })) if (env[name] !== undefined) limits[key] = integer(name);
+  if (![undefined, "true", "false"].includes(env.SIGNAL_PUBLIC_TICKETS)) throw new Error("SIGNAL_PUBLIC_TICKETS must be true or false.");
   return { admissionKeys, development, host, port, limits, blocklistFile: env.SIGNAL_BLOCKLIST_FILE,
+    publicTickets: env.SIGNAL_PUBLIC_TICKETS === "true", clientIpHeader: env.SIGNAL_CLIENT_IP_HEADER || undefined,
     allowedOrigins: (env.SIGNAL_ALLOWED_ORIGINS || (development ? "http://localhost:8000,http://127.0.0.1:8000" : ""))
       .split(",").filter(Boolean).map((origin) => origin.trim()),
     trustedProxyIps: (env.SIGNAL_TRUSTED_PROXY_IPS || "").split(",").filter(Boolean).map((ip) => ip.trim()) };
@@ -715,6 +742,7 @@ if (require.main === module) {
       console.log(`Signaling server listening on ${config.host}:${app.server.address().port}`);
       if (config.development) console.log("Development-only ticket issuer and standalone demo are enabled at /.");
       else console.log("Terminate HTTPS at a trusted reverse proxy before exposing this service.");
+      if (config.publicTickets) console.log("Anonymous public ticket issuer is enabled at POST /ticket.");
     });
     const stop = () => { app.close().catch((error) => { console.error("Could not close signaling server:", error); process.exitCode = 1; }); };
     process.once("SIGTERM", stop);
