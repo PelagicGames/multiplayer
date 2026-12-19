@@ -24,8 +24,8 @@ This is a generic repository for multiplayer game prototypes.
 See [shared/README.md](./shared/README.md) for the standalone room-code signaling
 service, localhost test page, and deployment/access-control guidance, including
 step-by-step Azure App Service setup. The games use manual WebRTC codes by
-default. Anti-Affinity can also use room codes through the service; the other
-games will follow.
+default. Anti-Affinity, Stained Glass and Mapominoes can also use room codes
+through the service by opening their online game pages with `?relay`.
 
 ## Acknowledgements
 

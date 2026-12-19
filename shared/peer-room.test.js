@@ -73,6 +73,28 @@ test("relay member IDs come from the host's own offer and follow reconnects", ()
   assert(!room.validRoster([{ id: "host", name: "Host", connected: true, relayId: "x".repeat(101) }], "host"));
 });
 
+test("backing out during relay admission does not connect after the ticket arrives", async () => {
+  const { room } = fixture();
+  let connectCount = 0;
+  const context = vm.createContext({
+    window: { io: () => { connectCount += 1; } }, AbortController, console,
+    setTimeout, clearTimeout, clearInterval
+  });
+  vm.runInContext(fs.readFileSync(`${__dirname}/relay-room.js`, "utf8"), context);
+  const relay = new context.window.RelayRoom({ url: "http://localhost", room });
+  let started;
+  const ticketStarted = new Promise((resolve) => { started = resolve; });
+  let finishTicket;
+  relay.ticket = () => new Promise((resolve) => { finishTicket = resolve; started(); });
+  const joining = relay.join("ABCD2345", "Guest");
+  await ticketStarted;
+  await relay.leave();
+  finishTicket("unused");
+  await joining;
+  assert.equal(connectCount, 0);
+  assert.equal(relay.state, "idle");
+});
+
 test("transfer waits for all required acknowledgements and leaves the old topology intact on abort", () => {
   const { room, link, errors } = fixture();
   room.role = "host";

@@ -68,6 +68,13 @@
     onStatus: render,
     onError: error
   });
+  const params = new URLSearchParams(location.search);
+  const relayMode = params.has("relay");
+  let relay;
+  if (relayMode) {
+    try { relay = window.RelayRoom.fromPage({ room, onChange: render, onError: error }); }
+    catch (cause) { error(cause); }
+  }
 
   function fillSettings() {
     $("rounds").value = String(settings.rounds);
@@ -336,7 +343,21 @@
     $("session-tools").hidden = !inSession || joining;
     $("owner-tools").hidden = !owner();
     $("transfer-tools").hidden = !lobby;
-    $("reconnect").hidden = solo || room.role !== "guest" || room.online;
+    $("reconnect").hidden = solo || room.role !== "guest" || room.online || Boolean(relay?.connected);
+    if (relayMode) {
+      const state = relay?.state;
+      const live = ["connecting", "connected", "reconnecting"].includes(state);
+      const status = state === "connecting" ? "Connecting to the relay…"
+        : state === "reconnecting" ? "Reconnecting to the relay…"
+          : relay?.connected ? "Relay connected." : "No active relay connection.";
+      $("relay-tools").hidden = solo;
+      $("relay-code").textContent = relay?.code || "—";
+      $("relay-status").textContent = status;
+      $("relay-copy").disabled = !relay?.connected;
+      $("relay-reopen").hidden = !relay || room.role !== "host" || live;
+      $("relay-wait").hidden = !live;
+      $("relay-wait").textContent = relay?.connected ? "Waiting for a direct connection to the host…" : status;
+    }
     $("connection-status").textContent = solo ? "Solo game. Everything runs locally."
       : room.busy ? "Transferring host. Keep every tab open."
         : room.online ? `${room.role === "host" ? "You are the host. " : ""}Peer room connected.`
@@ -437,24 +458,35 @@
     loadingSince = Date.now();
     publish();
   }));
-  $("host").addEventListener("click", () => run(() => {
+  $("host").addEventListener("click", (event) => run(() => {
     settings = readSettings();
     reset();
     solo = false;
     room.host($("name").value);
-  }));
+    return relay?.create();
+  }, event.currentTarget));
   $("join-menu").addEventListener("click", () => {
     joining = true;
     $("guest-name").value = $("name").value;
     $("answer-area").hidden = true;
     render();
   });
-  $("join-back").addEventListener("click", () => { joining = false; render(); });
+  $("join-back").addEventListener("click", () => run(async () => {
+    joining = false;
+    if (relay && !room.roster.some((player) => player.id === room.id)) {
+      room.dispose();
+      await relay.leave();
+    }
+  }));
   $("join-form").addEventListener("submit", (event) => {
     event.preventDefault();
     run(async () => {
       received = { epoch: 0, serial: 0 };
       $("answer-area").hidden = true;
+      if (relay) {
+        await relay.join($("room-code-input").value, $("guest-name").value);
+        return;
+      }
       const answer = await room.join($("guest-name").value, $("invite-input").value);
       $("answer-output").value = answer;
       $("answer-area").hidden = false;
@@ -463,6 +495,7 @@
   $("reconnect").addEventListener("click", () => {
     joining = true;
     $("guest-name").value = room.name;
+    if (relay) $("room-code-input").value = relay.code;
     $("answer-area").hidden = true;
     readySent = "";
     render();
@@ -499,6 +532,8 @@
     });
   });
   $("transfer-host").addEventListener("click", () => run(() => room.transferHost($("successor").value)));
+  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(), event.currentTarget));
+  $("relay-copy").addEventListener("click", () => run(() => navigator.clipboard.writeText(relay.shareUrl())));
   $("leave").addEventListener("click", () => run(async () => {
     if (!solo && room.role === "host" && room.roster.length > 1
       && !confirm("Leaving closes the room. Transfer hosting in the lobby first to keep it open. Leave anyway?")) return;
@@ -522,6 +557,25 @@
       if (visible?.phase === "playing" && !joining && (solo || room.role)) renderImage();
     } catch (cause) { error(cause); }
   }, 200);
-  window.addEventListener("pagehide", () => { generation += 1; clearTimeout(revealTimer); room.dispose(); });
+  if (relayMode) {
+    $("manual-note").hidden = $("manual-join").hidden = $("manual-invite").hidden = true;
+    $("invite-input").disabled = true;
+    $("relay-note").hidden = $("relay-join").hidden = false;
+    $("room-code-input").disabled = !relay;
+    $("room-code-input").required = true;
+    $("join-submit").textContent = "Join room";
+    $("host").disabled = $("join-menu").disabled = !relay;
+    const code = (params.get("room") || "").toUpperCase();
+    if (relay && window.RelayRoom.validCode(code)) {
+      $("room-code-input").value = code;
+      $("join-menu").click();
+    }
+  }
+  window.addEventListener("pagehide", () => {
+    generation += 1;
+    clearTimeout(revealTimer);
+    relay?.disconnect();
+    room.dispose();
+  });
   render();
 })();

@@ -18,7 +18,10 @@
   // Snapshot validation and host setup share these permitted turn lengths in seconds.
   const allowedTimers = new Set([5, 10, 15, 30, 45, 60]);
   const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
-  const roomSignaling = new URLSearchParams(location.search).get("signaling") === "room";
+  const params = new URLSearchParams(location.search);
+  const relayMode = params.has("relay");
+  const roomSignaling = !relayMode && params.get("signaling") === "room";
+  const usesRoomCode = roomSignaling || relayMode;
   // Heartbeats refresh liveness; transport silence, not a missed single ping, disconnects.
   const heartbeatMs = 3000;
   const disconnectMs = 30000;
@@ -94,6 +97,9 @@
   const resumeTokens = new Map();
   const pendingRoomPeers = new Map();
   const retiredChannels = new WeakSet();
+  const relayPeerIds = new Map();
+  let relay, relayId, relayHostId;
+  let relayResume = null;
 
   const maps = window.MapominoesMaps;
   const t = maps.text;
@@ -147,16 +153,18 @@
   });
 
   // Reuse the invite page controls with room-specific labels and no manual answer.
-  if (roomSignaling) {
+  if (usesRoomCode) {
     document.title = "Mapominoes Online · Room code";
     $("#online-mode-label").textContent = "Server-assisted WebRTC room";
-    $("#menu-screen .muted").textContent = "A lightweight self-hosted signaling service introduces players. Gameplay remains peer-to-peer over WebRTC DataChannels.";
+    $("#menu-screen .muted").textContent = relayMode
+      ? "A relay introduces players by room code. Gameplay stays peer-to-peer. Some restrictive networks cannot connect."
+      : "A lightweight self-hosted signaling service introduces players. Gameplay remains peer-to-peer over WebRTC DataChannels.";
     $("#host-menu-button span").textContent = "Create one reusable room code, invite players, and run the game.";
     $("#join-menu-button span").textContent = "Join using the host's reusable room code. No answer code is needed.";
     const inviteLabel = document.querySelector("label[for='invite-input']");
     inviteLabel.textContent = "Room code from host";
     $("#invite-input").rows = 1;
-    $("#invite-input").placeholder = "ABC234";
+    $("#invite-input").placeholder = relayMode ? "ABCD2345" : "ABC234";
     $("#join-form button[type='submit']").textContent = "Join room";
   }
 
@@ -310,10 +318,23 @@
   /** @returns {Object} Saved player/token pair, or an empty object if storage is unavailable or invalid. */
   function roomResumeDetails() {
     if (!roomCode) return {};
+    if (relayMode && relayResume?.roomCode === roomCode) return relayResume;
     try {
-      return JSON.parse(localStorage.getItem(`mapominoes-room-${roomCode}`)) || {};
+      const storage = relayMode ? sessionStorage : localStorage;
+      return JSON.parse(storage.getItem(`mapominoes-room-${roomCode}`)) || {};
     } catch {
       return {};
+    }
+  }
+
+  function rememberRoomSeat(playerId, resumeToken) {
+    const seat = { playerId, resumeToken, name: myName };
+    if (relayMode) relayResume = { ...seat, roomCode };
+    try {
+      const storage = relayMode ? sessionStorage : localStorage;
+      storage.setItem(`mapominoes-room-${roomCode}`, JSON.stringify(seat));
+    } catch {
+      // Blocked or full storage only loses the ability to rejoin after a reload.
     }
   }
 
@@ -379,6 +400,96 @@
       await new Promise((resolve) => window.setTimeout(resolve, 700));
     }
     throw new Error("The host did not answer the connection in time.");
+  }
+
+  // Adapt Mapominoes' own channel protocol to the shared relay's SDP exchange.
+  const relayTransport = {
+    gameId: "mapominoes-v1",
+    get role() { return role; },
+    get name() { return myName; },
+    get hostId() { return state?.hostId; },
+    get busy() { return closingConnections || Boolean(migration || incomingMigration) || changingMap; },
+    get peers() { return peers; },
+    get pending() { return pendingInvites; },
+    get roster() {
+      if (role === "guest") return [{ id: this.hostId, relayId: relayHostId }];
+      return state?.players.filter((player) => !player.left)
+        .map((player) => ({ ...player, relayId: relayPeerIds.get(player.id) })) || [];
+    },
+    setRelayId(id) { relayId = id; },
+    async createOffer(id) {
+      const { inviteId, description } = await createHostedOffer(null, id);
+      return { id: inviteId, description };
+    },
+    applyAnswer(id, description) {
+      const invite = pendingInvites.get(id);
+      if (!invite) throw new Error("That relay offer was cancelled.");
+      return applyInviteAnswer(invite, { inviteId: id, description });
+    },
+    cancelInvite: closePendingInvite,
+    async answerOffer(_name, description, from) {
+      if (relayHostId && relayHostId !== from) throw new Error("The offer did not come from the current host.");
+      relayHostId = from;
+      if (hostChannel) retiredChannels.add(hostChannel);
+      hostConnection?.close();
+      hostChannel = null;
+      const connection = hostConnection = new RTCPeerConnection(rtcConfig);
+      connection.addEventListener("datachannel", ({ channel }) => {
+        if (connection !== hostConnection || role !== "guest") return;
+        hostChannel = channel;
+        setupGuestChannel();
+      }, { once: true });
+      try {
+        await connection.setRemoteDescription(description);
+        await connection.setLocalDescription(await connection.createAnswer());
+        await waitForIce(connection);
+        return connection.localDescription.toJSON();
+      } catch (error) {
+        connection.close();
+        throw error;
+      }
+    }
+  };
+
+  function renderRelay() {
+    if (relay.connected) roomCode = relay.code;
+    const status = $("#relay-status");
+    const waiting = relay.connected && role === "guest" && !state;
+    status.textContent = waiting ? "Waiting for a direct connection to the host…"
+      : relay.connected ? "Relay connected."
+        : relay.state === "connecting" ? "Connecting to the relay…"
+          : relay.state === "reconnecting" ? "Reconnecting to the relay…"
+            : relay.state === "ended" ? "The relay room closed." : "";
+    status.hidden = !status.textContent;
+    render();
+  }
+
+  async function joinRelayRoom(event) {
+    event.preventDefault();
+    clearError();
+    const name = cleanName($("#guest-name").value);
+    if (!name) {
+      exposeError("Enter your name.");
+      return;
+    }
+    const code = $("#invite-input").value.replace(/[^A-Z0-9]/gi, "").toUpperCase();
+    if (!window.RelayRoom.validCode(code)) {
+      exposeError("Enter the eight-character room code from the host.");
+      return;
+    }
+    closeConnections();
+    myName = name;
+    myId = null;
+    relayHostId = null;
+    role = "guest";
+    event.submitter.disabled = true;
+    try {
+      await relay.join(code, name);
+    } catch (error) {
+      exposeError("Could not join that room.", error);
+    } finally {
+      event.submitter.disabled = false;
+    }
   }
 
   /** Copy a code, or select it for manual copying when clipboard access fails.
@@ -465,6 +576,7 @@
   /** Invalidate pending snapshots, close networking and reset session forms/state. @returns {void} */
   function returnToMenu() {
     snapshotSequence += 1;
+    relay?.leave();
     closeConnections();
     role = null;
     myId = null;
@@ -472,6 +584,9 @@
     roomCode = "";
     hostSignalToken = "";
     signalSequence = 0;
+    relayHostId = null;
+    relayPeerIds.clear();
+    if (relayMode) resumeTokens.clear();
     clearError();
     $("#host-form").reset();
     $("#join-form").reset();
@@ -521,6 +636,7 @@
     if (role !== "host" || !state) return;
     const snapshot = { type: "snapshot", state: publicState() };
     peers.forEach(({ channel }) => safeSend(channel, snapshot));
+    relay?.activity();
     render();
   }
 
@@ -564,6 +680,7 @@
    * @param {MessageEvent} event - Untrusted JSON message. @returns {void}
    */
   function handleHostMessage(peer, event) {
+    if (relayMode && peer.id && peers.get(peer.id) !== peer) return;
     peer.lastSeen = Date.now();
     const message = parseMessage(event);
     if (!message) {
@@ -573,7 +690,7 @@
     if (!peer.id) {
       if (message.type !== "hello") return;
       const name = cleanName(message.name);
-      const resumedPlayer = typeof message.resumeId === "string"
+      const resumedPlayer = typeof message.resumeId === "string" && typeof message.resumeToken === "string"
         && resumeTokens.get(message.resumeId) === message.resumeToken
         ? state.players.find((candidate) => candidate.id === message.resumeId && !candidate.left)
         : null;
@@ -584,7 +701,13 @@
         return;
       }
       peer.id = resumedPlayer?.id || randomId("player");
+      const previous = peers.get(peer.id);
       peers.set(peer.id, peer);
+      if (relayMode) {
+        if (previous && previous !== peer) previous.connection.close();
+        const id = pendingInvites.get(peer.inviteId)?.relayId;
+        if (id) relayPeerIds.set(peer.id, id);
+      }
       const resumeToken = resumedPlayer ? resumeTokens.get(peer.id) : randomId("resume");
       resumeTokens.set(peer.id, resumeToken);
       if (resumedPlayer) {
@@ -650,6 +773,7 @@
    */
   function disconnectPeer(peer) {
     if (role !== "host" || closingConnections || !peer.id || !state) return;
+    if (relayMode && peers.get(peer.id) !== peer) return;
     const player = state.players.find((candidate) => candidate.id === peer.id);
     peers.delete(peer.id);
     if (!player || !player.connected) return;
@@ -659,7 +783,7 @@
     pendingInvites.forEach((invite) => {
       if (invite.requesterId === peer.id && !invite.answered) closePendingInvite(invite.inviteId);
     });
-    if (state.phase === "lobby" && (!roomSignaling || player.left)) {
+    if (state.phase === "lobby" && (!usesRoomCode || player.left)) {
       state.players = state.players.filter((candidate) => candidate.id !== peer.id);
       state.activity = `${player.name} left the lobby.`;
     } else {
@@ -709,6 +833,10 @@
     player.roundEligible = false;
     const peer = peers.get(playerId);
     peers.delete(playerId);
+    if (relayMode) {
+      relayPeerIds.delete(playerId);
+      resumeTokens.delete(playerId);
+    }
     skipUnavailableCurrent(player);
     state.activity = `${player.name} left the game and will be skipped.`;
     broadcastSnapshot();
@@ -756,7 +884,8 @@
       roomCode: roomSignaling ? roomCode : "",
       hostSignalToken: roomSignaling ? hostSignalToken : "",
       signalSequence: roomSignaling ? signalSequence : 0,
-      resumeTokens: roomSignaling ? Object.fromEntries(resumeTokens) : {}
+      resumeTokens: usesRoomCode ? Object.fromEntries(resumeTokens) : {},
+      ...(relayMode ? { relayPeerIds: Object.fromEntries([...relayPeerIds, [myId, relayId]]) } : {})
     });
     expected.forEach((playerId) => {
       safeSend(peers.get(playerId)?.channel, {
@@ -807,9 +936,10 @@
       ready: new Set(),
       roomCode: message.roomCode,
       hostSignalToken: message.hostSignalToken,
-      signalSequence: message.signalSequence
+      signalSequence: message.signalSequence,
+      relayPeerIds: message.relayPeerIds
     };
-    if (roomSignaling && isPlainObject(message.resumeTokens)) {
+    if (usesRoomCode && isPlainObject(message.resumeTokens)) {
       Object.entries(message.resumeTokens).forEach(([playerId, token]) => {
         if (typeof playerId === "string" && typeof token === "string") {
           resumeTokens.set(playerId, token);
@@ -926,7 +1056,8 @@
       migrationId: migration.id,
       targetId: migration.targetId,
       oldHostId: myId,
-      state: publicState()
+      state: publicState(),
+      ...(relayMode ? { relayHostId: relayPeerIds.get(migration.targetId) } : {})
     };
     peers.forEach(({ channel }) => safeSend(channel, commit));
     applyMigrationCommit(commit).catch((error) => exposeError("Could not commit host transfer.", error));
@@ -964,6 +1095,7 @@
     const oldHostConnection = hostConnection;
     const oldHostChannel = hostChannel;
     state = message.state;
+    if (relayMode) relayHostId = message.relayHostId;
     if (myId === message.targetId) {
       role = "host";
       clearInterval(heartbeatInterval);
@@ -996,6 +1128,12 @@
         hostSignalToken = migrated.hostSignalToken;
         signalSequence = migrated.signalSequence;
         scheduleHostSignalPoll(0);
+      }
+      if (relayMode && isPlainObject(migrated?.relayPeerIds)) {
+        relayPeerIds.clear();
+        for (const [id, relayId] of Object.entries(migrated.relayPeerIds)) {
+          if (typeof relayId === "string" && id !== myId) relayPeerIds.set(id, relayId);
+        }
       }
       incomingMigration = null;
       migration = null;
@@ -1097,12 +1235,12 @@
    * @param {string|null} requesterId - Guest asking to relay, or null for the host.
    * @returns {Promise<Object>} Invite ID and encoded gathered offer.
    */
-  async function createHostedInvite(requesterId) {
+  async function createHostedOffer(requesterId, relayId) {
     const inviteId = randomId("invite");
     const connection = new RTCPeerConnection(rtcConfig);
     const channel = connection.createDataChannel("mapominoes", { ordered: true });
     setupHostChannel(connection, channel, inviteId);
-    const invite = { connection, channel, inviteId, requesterId, answered: false, expiry: null };
+    const invite = { connection, channel, inviteId, requesterId, relayId, answered: false, expiry: null };
     if (requesterId) {
       invite.expiry = window.setTimeout(() => {
         closePendingInvite(inviteId, "Your invite expired before it was used. Create a fresh invite.");
@@ -1113,16 +1251,21 @@
       await connection.setLocalDescription(await connection.createOffer());
       await waitForIce(connection);
       if (pendingInvites.get(inviteId) !== invite) throw new Error("The invite was cancelled.");
-      const code = await encodeCode({
-        version: 3,
-        kind: "invite",
-        inviteId,
-        description: connection.localDescription.toJSON()
-      });
-      return { inviteId, code };
+      return { inviteId, description: connection.localDescription.toJSON() };
     } catch (error) {
       closePendingInvite(inviteId);
       throw error;
+    }
+
+    async function createHostedInvite(requesterId) {
+      const { inviteId, description } = await createHostedOffer(requesterId);
+      try {
+        const code = await encodeCode({ version: 3, kind: "invite", inviteId, description });
+        return { inviteId, code };
+      } catch (error) {
+        closePendingInvite(inviteId);
+        throw error;
+      }
     }
   }
 
@@ -1367,7 +1510,7 @@
     /** Send optional identity/resume data, start heartbeats and update join feedback. @returns {void} */
     const opened = () => {
       if (sendHello) {
-        const resume = roomSignaling ? roomResumeDetails() : {};
+        const resume = usesRoomCode ? roomResumeDetails() : {};
         safeSend(hostChannel, {
           type: "hello",
           name: myName,
@@ -1502,16 +1645,8 @@
     }
     if (message.type === "welcome" && typeof message.playerId === "string") {
       myId = message.playerId;
-      if (roomSignaling && typeof message.resumeToken === "string") {
-        try {
-          localStorage.setItem(`mapominoes-room-${roomCode}`, JSON.stringify({
-            playerId: myId,
-            resumeToken: message.resumeToken,
-            name: myName
-          }));
-        } catch {
-          // Blocked or full storage only loses the ability to rejoin after a reload.
-        }
+      if (usesRoomCode && typeof message.resumeToken === "string") {
+        rememberRoomSeat(myId, message.resumeToken);
       }
       return;
     }
@@ -1537,8 +1672,10 @@
       const previousMap = state?.mapId || maps.selected;
       activateMap(id);
       state = snapshot;
+      relay?.activity();
       if (previousMap !== id) clearSelectionUi(false);
-      render();
+      if (relay) renderRelay();
+      else render();
     } catch (error) {
       if (sequence === snapshotSequence) exposeError("Could not apply the host's game snapshot.", error);
     }
@@ -1870,9 +2007,10 @@
     });
     $("#invite-tools").hidden = !role;
     $("#start-game").hidden = role !== "host";
-    $("#invite-relay-note").hidden = role !== "guest" || roomSignaling;
-    $("#create-invite").hidden = roomSignaling;
-    $("#room-code-area").hidden = !roomSignaling || !roomCode;
+    $("#invite-relay-note").hidden = role !== "guest" || usesRoomCode;
+    $("#create-invite").hidden = usesRoomCode;
+    $("#room-code-area").hidden = !usesRoomCode || !roomCode || (relayMode && !relay?.connected);
+    if (usesRoomCode) $("#room-code").textContent = roomCode;
     $("#create-invite").disabled = !invitesOpen() || changingMap
       || (role === "guest" && (!myId || Boolean(proxyInvite && !proxyInvite.inviteId)));
     $("#start-game").disabled = role !== "host" || hostPlayerConnectedCount() < 2 || Boolean(migration) || changingMap;
@@ -2095,18 +2233,31 @@
     const mode = new FormData($("#host-form")).get("host-mode");
     state = initialLobby(mode === "challenge" ? "challenge" : "autocheck", seconds);
     startPeerSweep();
-    if (roomSignaling) {
+    if (usesRoomCode) {
+      submit.disabled = true;
       try {
-        await createSignaledRoom();
+        if (relayMode) {
+          await relay.create();
+          if (role !== "host") return;
+          const token = randomId("resume");
+          resumeTokens.set(myId, token);
+          rememberRoomSeat(myId, token);
+        } else await createSignaledRoom();
       } catch (error) {
+        if (relayMode) {
+          closeConnections();
+          role = null;
+          state = null;
+        }
         exposeError("Could not create a room on the signaling server.", error);
         return;
+      } finally {
+        submit.disabled = false;
       }
     }
     render();
   });
-  // Join mode chooses either HTTP room introduction or the manual offer/answer workflow.
-  $("#join-form").addEventListener("submit", roomSignaling ? joinSignaledRoom : joinFromInvite);
+  $("#join-form").addEventListener("submit", relayMode ? joinRelayRoom : roomSignaling ? joinSignaledRoom : joinFromInvite);
   $("#create-invite").addEventListener("click", createInvite);
   $("#accept-answer").addEventListener("click", acceptAnswer);
   $("#copy-invite").addEventListener("click", () => copyText($("#invite-output"), $("#copy-invite")));
@@ -2144,5 +2295,20 @@
     sendAction("leave");
     window.setTimeout(returnToMenu, 100);
   });
-  window.addEventListener("beforeunload", closeConnections);
+  if (relayMode) {
+    try {
+      relay = window.RelayRoom.fromPage({
+        room: relayTransport, onChange: renderRelay, onError: (error) => exposeError("Relay:", error)
+      });
+      const code = (params.get("room") || "").toUpperCase();
+      if (window.RelayRoom.validCode(code)) {
+        $("#invite-input").value = code;
+        showScreen("join");
+      }
+    } catch (error) {
+      exposeError("Relay mode is unavailable.", error);
+      $("#host-menu-button").disabled = $("#join-menu-button").disabled = true;
+    }
+  }
+  window.addEventListener("beforeunload", () => { relay?.disconnect(); closeConnections(); });
 })();

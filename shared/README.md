@@ -408,8 +408,8 @@ quotas. Switching is quick: App Service plan, **Scale up**, choose a tier,
 
 ### 2. Configure it
 
-1. Generate a signing key. In the portal's **Cloud Shell** (the `>_` icon; choose
-   **Bash**), run:
+1. Generate one signing key per game. In the portal's **Cloud Shell** (the
+   `>_` icon; choose **Bash**), run this once for each key you need:
 
    ```sh
    node -e "console.log(require('crypto').randomBytes(32).toString('base64url'))"
@@ -422,13 +422,14 @@ quotas. Switching is quick: App Service plan, **Scale up**, choose a tier,
    | Name | Value |
    | --- | --- |
    | `HOST` | `0.0.0.0` |
-   | `SIGNAL_ADMISSION_KEYS` | `{"anti-affinity-v1":"<the generated key>"}` |
+   | `SIGNAL_ADMISSION_KEYS` | `{"anti-affinity-v1":"<Anti-Affinity key>","stained-glass-v2":"<Stained Glass key>","mapominoes-v1":"<Mapominoes key>"}` |
    | `SIGNAL_ALLOWED_ORIGINS` | `https://pelagicgames.github.io` |
    | `SIGNAL_PUBLIC_TICKETS` | `true` |
    | `SIGNAL_CLIENT_IP_HEADER` | `X-Client-IP` |
 
-   Don't set `PORT`; App Service provides it. When more games use the relay,
-   add their game IDs to `SIGNAL_ADMISSION_KEYS`, each with its own key.
+   Don't set `PORT`; App Service provides it. On an existing relay, preserve
+   each current key and add the missing games with their own keys. Applying
+   app settings restarts the server and closes existing rooms.
 3. **Settings, Configuration, General settings**: turn **Always on** on (not
    available on F1), keep **HTTPS only** on, and select **Apply**.
    [WebSockets are always enabled on Linux App Service](https://learn.microsoft.com/en-us/troubleshoot/azure/app-service/faqs-app-service-linux-new),
@@ -478,11 +479,13 @@ Add `--track-status false` to skip that polling next time.
 
 1. Set the service URL in [relay-config.js](./relay-config.js):
    `url: "https://<default domain>"`. Commit and push.
-2. Once GitHub Pages updates, open
-   <https://pelagicgames.github.io/multiplayer/anti-affinity/index.html?relay>
-   on three devices (ideally including one on mobile data). Host on one; join
-   the room code (or use **Copy invite link**) on the others. Play a round,
-   then test a host transfer between games.
+2. Once GitHub Pages updates, test your game with at least the listed number
+   of devices (ideally including one on mobile data):
+   - [Anti-Affinity](https://pelagicgames.github.io/multiplayer/anti-affinity/index.html?relay): three.
+   - [Stained Glass](https://pelagicgames.github.io/multiplayer/stained-glass/index.html?relay): two.
+   - [Mapominoes](https://pelagicgames.github.io/multiplayer/mapominoes/online.html?relay): two.
+   Host on one device; join with the room code on the others. Play a round,
+   then test a host transfer in the lobby.
 
 The service URL is public once committed. The service's origin allowlist,
 limits and blocklist still apply.

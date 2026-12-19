@@ -112,7 +112,7 @@ so cached council-area data is not reused after updating.
 ## Online multiplayer
 
 Online games use host-authoritative WebRTC DataChannels in a star topology.
-Two connection modes are available:
+Three connection modes are available:
 
 - **Manual codes** has no server. The host creates a separate offer code for
   each joining player, that player returns an answer code, and the host applies
@@ -124,14 +124,17 @@ Two connection modes are available:
   the newcomer then connects directly to the host. Each player can have one
   relayed invite open at a time; it expires after ten minutes and is cancelled
   when the game starts or hosting is transferred.
-- **Room code** (still in testing) uses the included lightweight signaling
+- **Shared relay**: Open [Mapominoes in room-code mode](./online.html?relay).
+  Share the reusable eight-character room code with everyone joining. The
+  shared relay handles introductions; gameplay stays peer-to-peer.
+- **Self-hosted room code** (still in testing) uses the included lightweight signaling
   server. The host shares one reusable six-character code, which every player
   in the lobby can also see and pass on. Each guest's unique WebRTC offer and
   the host's answer are relayed automatically; gameplay does not pass through
   the server. Because it is still being tested, this mode is hidden from the
   menus and is available only through its direct URL. Expect rough edges.
 
-Neither mode uses trickle ICE, so each offer or answer is sent with the
+None of these modes uses trickle ICE, so each offer or answer is sent with the
 candidates gathered so far. The code does not wait for ICE gathering to report
 `complete`: Chrome on Android can hold gathering open for about 40 seconds
 while a STUN probe on an unusable interface (often IPv6) retries, Safari can

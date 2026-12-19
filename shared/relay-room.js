@@ -50,8 +50,8 @@
       this.heartbeat = null;
       this.monitor = null;
       const { onStatus, onMessage } = room;
-      room.onStatus = () => { onStatus(); this.sync(); };
-      room.onMessage = (id, body) => { this.activity(); return onMessage(id, body); };
+      if (onStatus) room.onStatus = () => { onStatus(); this.sync(); };
+      if (onMessage) room.onMessage = (id, body) => { this.activity(); return onMessage(id, body); };
     }
 
     static fromPage(options) {
@@ -73,10 +73,10 @@
       this.onError(error instanceof Error ? error : new Error(String(error)));
     }
 
-    async ticket(action, roomCode) {
+    async ticket(action, roomCode, signal) {
       let response;
       try {
-        response = await fetch(`${this.url}/ticket`, { method: "POST", headers: { "Content-Type": "application/json" },
+        response = await fetch(`${this.url}/ticket`, { method: "POST", signal, headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ gameId: this.room.gameId, action, ...(roomCode ? { roomCode } : {}) }) });
       } catch { throw new Error("The relay server could not be reached. Try again shortly."); }
       const result = await response.json().catch(() => ({}));
@@ -100,24 +100,39 @@
 
     async connect({ action, roomCode }) {
       this.disconnect();
+      const attempt = this.attempt = new AbortController();
+      const { signal } = attempt;
       this.changed("connecting");
       try {
         await loadClient(this.url);
-        const ticket = await this.ticket(action, roomCode);
+        signal.throwIfAborted();
+        const ticket = await this.ticket(action, roomCode, signal);
+        signal.throwIfAborted();
         await new Promise((resolve, reject) => {
           const socket = window.io(this.url, { autoConnect: false,
             auth: { gameId: this.room.gameId, action, ...(roomCode ? { roomCode } : {}), ticket } });
           this.socket = socket;
           this.listen(socket);
-          const timer = setTimeout(() => reject(new Error("The relay server did not respond. Try again.")), 15000);
-          socket.once("welcome", () => { clearTimeout(timer); resolve(); });
-          socket.once("connect_error", (error) => { if (!this.session) { clearTimeout(timer); reject(error); } });
+          const abort = () => { clearTimeout(timer); reject(signal.reason); };
+          const finish = (error) => {
+            clearTimeout(timer);
+            signal.removeEventListener("abort", abort);
+            if (error) reject(error);
+            else resolve();
+          };
+          const timer = setTimeout(() => finish(new Error("The relay server did not respond. Try again.")), 15000);
+          signal.addEventListener("abort", abort, { once: true });
+          socket.once("welcome", () => finish());
+          socket.once("connect_error", (error) => { if (!this.session) finish(error); });
           socket.connect();
         });
       } catch (error) {
+        if (signal.aborted) return;
         this.disconnect();
         this.changed("idle");
         throw error;
+      } finally {
+        if (this.attempt === attempt) this.attempt = null;
       }
     }
 
@@ -143,7 +158,9 @@
       });
       socket.on("signal", (message, acknowledge) => {
         acknowledge({ ok: true });
-        if (socket === this.socket) this.receive(message).catch((error) => this.fail(error));
+        if (socket === this.socket) this.receive(message).catch((error) => {
+          if (socket === this.socket) this.fail(error);
+        });
       });
       socket.on("session-ended", ({ reason }) => {
         if (socket !== this.socket) return;
@@ -209,6 +226,10 @@
       this.offers.set(relayId, entry);
       try {
         const { id, description } = await this.room.createOffer(relayId);
+        if (this.offers.get(relayId) !== entry) {
+          this.room.cancelInvite(id);
+          return;
+        }
         entry.inviteId = id;
         entry.at = Date.now();
         await this.request("signal", { to: relayId, negotiationId: entry.negotiationId, description });
@@ -234,7 +255,8 @@
       if (room.role !== "guest" && this.seated) return;
       this.answering = negotiationId;
       try {
-        const answer = await room.answerOffer(room.name || this.name, description);
+        const answer = await room.answerOffer(room.name || this.name, description, from);
+        if (this.answering !== negotiationId) return;
         await this.request("signal", { to: from, negotiationId, description: answer });
       } finally {
         if (this.answering === negotiationId) this.answering = null;
@@ -266,6 +288,7 @@
       if (socket?.connected && this.session) {
         await this.request("leave").catch(() => {});
       }
+      if (socket !== this.socket) return;
       this.disconnect();
       this.seated = false;
       this.code = "";
@@ -273,6 +296,8 @@
     }
 
     disconnect() {
+      this.attempt?.abort();
+      this.attempt = null;
       clearInterval(this.heartbeat);
       clearInterval(this.monitor);
       for (const offer of this.offers.values()) if (offer.inviteId) this.room.cancelInvite(offer.inviteId);

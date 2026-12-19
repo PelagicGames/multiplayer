@@ -27,6 +27,7 @@
 
     <!-- Connection failures remain available across screens in a shared alert region. -->
     <p class="connection-error" id="connection-error" role="alert" aria-live="assertive" hidden></p>
+    <p class="muted" id="relay-status" role="status" hidden></p>
 
     <section class="panel mode-panel" id="menu-screen" aria-labelledby="menu-title">
       <div class="section-heading">
@@ -228,6 +229,8 @@
   <script src="./map-renderer.js"></script>
   <script src="../shared/connection-codes.js?v=20261128"></script>
   <script src="../shared/peer-ice.js"></script>
-  <script src="./online.js?v=20261127b"></script>
+  <script src="../shared/relay-config.js"></script>
+  <script src="../shared/relay-room.js?v=20261218b"></script>
+  <script src="./online.js?v=20261218b"></script>
 </body>
 </html>

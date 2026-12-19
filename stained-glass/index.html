@@ -37,7 +37,8 @@
       </div>
       <p class="muted">Online multiplayer for 2+ players, each on their own device.
         Solo runs locally; keep the local web server running while playing.
-        Online uses manual WebRTC codes, not room-code signaling.</p>
+        <span id="manual-note">Online uses manual WebRTC codes.</span>
+        <span id="relay-note" hidden>Join online with a room code. Gameplay stays peer-to-peer.</span></p>
     </section>
     <section id="settings-panel" class="panel" aria-labelledby="settings-title">
       <h2 id="settings-title">Next game settings</h2>
@@ -53,10 +54,17 @@
       <h2>Join or reconnect</h2>
       <form id="join-form">
         <label for="guest-name">Your name</label><input id="guest-name" maxlength="40" required>
-        <label for="invite-input">Invite from the host</label><textarea id="invite-input" rows="3" required spellcheck="false"></textarea>
-        <button type="submit">Create answer code</button>
+        <div id="manual-join">
+          <label for="invite-input">Invite from the host</label><textarea id="invite-input" rows="3" required spellcheck="false"></textarea>
+        </div>
+        <div id="relay-join" hidden>
+          <label for="room-code-input">Room code from the host</label>
+          <input id="room-code-input" maxlength="8" autocomplete="off" spellcheck="false" disabled>
+        </div>
+        <button id="join-submit" type="submit">Create answer code</button>
         <button id="join-back" type="button" class="secondary">Back</button>
       </form>
+      <p class="muted" id="relay-wait" role="status" hidden></p>
       <div id="answer-area" hidden>
         <label for="answer-output">Send this answer back to the host</label>
         <textarea id="answer-output" rows="3" readonly spellcheck="false"></textarea>
@@ -100,22 +108,30 @@
       <div id="owner-tools" hidden><button id="start-game" type="button">Start game</button></div>
     </section>
     <section id="invite-tools" class="panel" hidden>
-      <h2>Invite or reconnect a player</h2>
-      <button id="create-invite" type="button" class="secondary">Create player invite</button>
-      <div id="invite-area" hidden>
-        <label for="invite-output">Send this invite to one player</label>
-        <textarea id="invite-output" rows="3" readonly spellcheck="false"></textarea>
-        <button data-copy="invite-output" type="button" class="secondary">Copy invite</button>
-        <label for="answer-input">Their answer code</label><textarea id="answer-input" rows="3" spellcheck="false"></textarea>
-        <button id="accept-answer" type="button">Accept answer</button>
+      <div id="manual-invite">
+        <h2>Invite or reconnect a player</h2>
+        <button id="create-invite" type="button" class="secondary">Create player invite</button>
+        <div id="invite-area" hidden>
+          <label for="invite-output">Send this invite to one player</label>
+          <textarea id="invite-output" rows="3" readonly spellcheck="false"></textarea>
+          <button data-copy="invite-output" type="button" class="secondary">Copy invite</button>
+          <label for="answer-input">Their answer code</label><textarea id="answer-input" rows="3" spellcheck="false"></textarea>
+          <button id="accept-answer" type="button">Accept answer</button>
+        </div>
+        <p class="muted">Use a fresh invite for each player. During a game, only existing seats can reconnect.</p>
       </div>
-      <p class="muted">Use a fresh invite for each player. During a game, only existing seats can reconnect.</p>
       <div id="transfer-tools" class="actions">
         <label for="successor">Transfer host to</label><select id="successor"></select>
         <button id="transfer-host" type="button" class="secondary">Transfer host</button>
       </div>
     </section>
     <section id="session-tools" class="panel" hidden>
+      <div id="relay-tools" hidden>
+        <p>Room code: <strong id="relay-code"></strong></p>
+        <button id="relay-copy" type="button" class="secondary">Copy invite link</button>
+        <button id="relay-reopen" type="button" class="secondary" hidden>Open a new room code</button>
+        <p class="muted" id="relay-status" role="status"></p>
+      </div>
       <p id="connection-status" role="status"></p>
       <button id="reconnect" type="button" class="secondary" hidden>Reconnect</button>
       <button id="leave" type="button" class="secondary">Leave game</button>
@@ -145,11 +161,13 @@
   <script src="../shared/connection-codes.js"></script>
   <script src="../shared/peer-ice.js"></script>
   <script src="../shared/peer-room.js"></script>
+  <script src="../shared/relay-config.js"></script>
+  <script src="../shared/relay-room.js?v=20261218b"></script>
   <script src="../shared/answer-input.js"></script>
   <script src="./bank.js?v=20261130a"></script>
   <script src="./glass.js"></script>
   <script src="./renderer.js"></script>
   <script src="./game-rules.js?v=20261130a"></script>
-  <script src="./game.js?v=20261130a"></script>
+  <script src="./game.js?v=20261218b"></script>
 </body>
 </html>

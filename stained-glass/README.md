@@ -124,8 +124,11 @@ The highest total after the configured rounds wins; ties share a rank.
    generated answer code back.
 4. Accept each answer, then start once at least two players are connected.
 
-This reuses [PeerRoom](../shared/peer-room.js), the shared manual WebRTC transport.
-The standalone room-code signaling service is **not integrated**.
+Alternatively, open [Stained Glass in room-code mode](./index.html?relay).
+The host shares one room code or invite link; each guest enters their name
+and joins without exchanging an answer code. The shared signaling service
+introduces players, and both modes use [PeerRoom](../shared/peer-room.js) for
+direct gameplay.
 The host owns scoring, reveal timing and snapshots. Everyone uses identical
 opaque image IDs, seeds, fixed pane counts and point colouring. Clients reject
 snapshots with a different bank version. Selected answer IDs and wrong-answer
