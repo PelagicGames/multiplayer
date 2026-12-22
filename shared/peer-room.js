@@ -1,7 +1,6 @@
 // Copyright (C) 2026 Pelagic Games
 (() => {
   "use strict";
-  const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
   const cleanName = (value) => typeof value === "string"
     ? value.replace(/\s+/g, " ").trim().slice(0, 40) : "";
   const identifier = (prefix) => `${prefix}-${crypto.randomUUID()}`;
@@ -141,7 +140,7 @@
     async createOffer(relayId) {
       if (this.role !== "host" || this.busy) throw new Error("Only the current host can create an invite.");
       const id = identifier(`invite-${this.gameId}`);
-      const connection = new RTCPeerConnection(rtcConfig);
+      const connection = window.PeerIce.createConnection(this.turnServer);
       const link = this.attach(connection, connection.createDataChannel(this.gameId, { ordered: true }));
       link.relayId = relayId;
       const entry = { link, answered: false, expiry: setTimeout(() => {
@@ -222,7 +221,7 @@
       }
       this.name = cleaned;
       this.role = "guest";
-      const connection = new RTCPeerConnection(rtcConfig);
+      const connection = window.PeerIce.createConnection(this.turnServer);
       connection.addEventListener("datachannel", ({ channel }) => {
         if (this.role !== "guest" || this.joiningConnection !== connection) return;
         this.hostLink = this.attach(connection, channel);
@@ -415,7 +414,8 @@
         .map((player) => player.id);
       const id = identifier("transfer");
       this.outgoing = { id, target, others: new Set(others), ready: new Set(),
-        timeout: setTimeout(() => this.abortTransfer("Host transfer timed out; the original host is still in charge."), 30000) };
+        timeout: setTimeout(() => this.abortTransfer("Host transfer timed out; the original host is still in charge."),
+          this.turnServer ? window.PeerIce.turnTransferTimeoutMs : 30000) };
       // Keep the original star live until every participant confirms its replacement link.
       for (const other of others) this.send(this.peers.get(other), {
         type: "transfer-prepare", id, target, oldHost: this.id
@@ -437,13 +437,14 @@
       }
       const incoming = { id: message.id, target: message.target, links: new Map(),
         others: target ? message.others : [message.target], tokens: message.tokens, reported: false,
-        timeout: setTimeout(() => this.failIncoming(new Error("Host transfer expired.")), 35000) };
+        timeout: setTimeout(() => this.failIncoming(new Error("Host transfer expired.")),
+          (this.turnServer ? window.PeerIce.turnTransferTimeoutMs : 30000) + 5000) };
       this.incoming = incoming;
       this.onStatus();
       if (!target) return;
       try {
         await Promise.all(incoming.others.map(async (id) => {
-          const connection = new RTCPeerConnection(rtcConfig);
+          const connection = window.PeerIce.createConnection(this.turnServer);
           const link = this.attach(connection, connection.createDataChannel(this.gameId, { ordered: true }), id);
           incoming.links.set(id, link);
           await connection.setLocalDescription(await connection.createOffer());
@@ -478,7 +479,7 @@
           await link.connection.setRemoteDescription(message.signal);
         } else {
           if (message.from !== incoming.target || !signal(message.signal, "offer")) throw new Error("Invalid successor offer.");
-          const connection = new RTCPeerConnection(rtcConfig);
+          const connection = window.PeerIce.createConnection(this.turnServer);
           connection.addEventListener("datachannel", ({ channel }) => {
             if (this.incoming !== incoming) { connection.close(); return; }
             incoming.links.set(incoming.target, this.attach(connection, channel, incoming.target));

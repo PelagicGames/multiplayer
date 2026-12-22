@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const { createHmac } = require("node:crypto");
 const { io } = require("socket.io-client");
 const { createSignalingServer, environmentConfig } = require("./signaling-server.js");
 const { createAdmissionTicket } = require("./signaling-auth.js");
@@ -53,6 +54,7 @@ async function fixture(t, options = {}) {
     development: options.development || false,
     blocklistFile: options.blocklistFile, trustedProxyIps: options.trustedProxyIps || [],
     clientIpHeader: options.clientIpHeader, publicTickets: options.publicTickets || false,
+    turnUrls: options.turnUrls, turnSecret: options.turnSecret,
     logger: { info: (...args) => logs.push(args), warn: (...args) => logs.push(args), error: (...args) => logs.push(args) }
   });
   await new Promise((resolve) => app.server.listen(0, "127.0.0.1", resolve));
@@ -108,10 +110,42 @@ test("room codes support both transports and route SDP only between members of t
   }
   assert.equal(a.socket.io.engine.transport.name, "websocket");
   assert.equal(b.socket.io.engine.transport.name, "polling");
+  assert.equal(a.welcome.turnServer, undefined);
+  assert.equal((await f.send(b.socket, "heartbeat")).turnServer, undefined);
   const left = event(b.socket, "room", (room) => room.peers.every((peer) => peer.id !== a.welcome.peerId));
   assert.equal((await f.send(a.socket, "leave")).ok, true);
   await left;
   assert.equal((await f.connect({ action: "join", roomCode: a.welcome.code })).welcome.code, a.welcome.code);
+});
+
+test("TURN credentials are private to admitted peers, expire, and refresh via heartbeat", async (t) => {
+  const turnUrls = ["turn:turn.example:3478?transport=udp", "turns:turn.example:443?transport=tcp"];
+  const turnSecret = "test-only-coturn-secret-not-for-production";
+  const config = environmentConfig({
+    SIGNAL_ADMISSION_KEYS: JSON.stringify(testKeys),
+    SIGNAL_TURN_URLS: turnUrls.join(", "), SIGNAL_TURN_SECRET: turnSecret
+  });
+  assert.deepEqual(config.turnUrls, turnUrls);
+  assert.throws(() => createSignalingServer({ ...config, allowedOrigins: [origin], turnSecret: undefined }),
+    /Configure SIGNAL_TURN_URLS/);
+  const f = await fixture(t, config);
+  const host = await f.connect();
+  const broadcast = event(host.socket, "room", (room) => room.peers.length === 2);
+  const guest = await f.connect({ action: "join", roomCode: host.welcome.code });
+  function checkCredentials(value, peerId) {
+    const username = `${Math.floor(f.time() / 1000) + 86400}:${peerId}`;
+    assert.deepEqual(value.turnServer, {
+      urls: turnUrls, username, credential: createHmac("sha1", turnSecret).update(username).digest("base64")
+    });
+    assert(!JSON.stringify(value).includes(turnSecret));
+  }
+  checkCredentials(host.welcome, host.welcome.peerId);
+  checkCredentials(guest.welcome, guest.welcome.peerId);
+  assert(!JSON.stringify(await broadcast).includes("turnServer"));
+  f.advance(20000);
+  const heartbeat = await f.send(guest.socket, "heartbeat");
+  checkCredentials(heartbeat, guest.welcome.peerId);
+  assert.notEqual(heartbeat.turnServer.credential, guest.welcome.turnServer.credential);
 });
 
 test("admission rejects missing, expired, tampered, wrong-game, wrong-room and reused tickets", async (t) => {

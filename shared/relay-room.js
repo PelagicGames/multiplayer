@@ -5,6 +5,7 @@
   const roomPattern = /^[A-HJ-NP-Z2-9]{8}$/;
   const offerRetryMs = 15000;
   const offerTimeoutMs = 30000;
+  const turnOfferTimeoutMs = 45000;
   const activityMs = 2 * 60 * 1000;
   let clientScript = null;
 
@@ -32,8 +33,7 @@
     return clientScript;
   }
 
-  // Introduces PeerRoom members through the signaling service. Gameplay still uses PeerRoom's
-  // direct data channels; only offers and answers pass through the relay.
+  // Introduces PeerRoom members through signaling. Gameplay uses WebRTC data channels.
   class RelayRoom {
     constructor({ url, room, onChange = () => {}, onError = () => {} }) {
       if (!url) throw new Error("No relay server is configured for this site.");
@@ -142,8 +142,17 @@
         this.session = { peerId: welcome.peerId, code: welcome.code };
         this.code = welcome.code;
         socket.auth = { gameId: welcome.gameId, action: "resume", roomCode: welcome.code, resumeToken: welcome.resumeToken };
+        this.room.turnServer = welcome.turnServer;
         clearInterval(this.heartbeat);
-        this.heartbeat = setInterval(() => this.request("heartbeat").catch(() => {}), welcome.heartbeatMs);
+        this.heartbeat = setInterval(async () => {
+          if (socket !== this.socket || !socket.connected) return;
+          try {
+            const result = await this.request("heartbeat");
+            if (socket === this.socket) this.room.turnServer = result.turnServer;
+          } catch (error) {
+            if (socket === this.socket && socket.connected) console.warn("Relay heartbeat failed:", error.message);
+          }
+        }, welcome.heartbeatMs);
         clearInterval(this.monitor);
         this.monitor = setInterval(() => this.check(), 3000);
         this.room.setRelayId(welcome.peerId);
@@ -187,7 +196,7 @@
       return result;
     }
 
-    // Host-side: offer a direct link to every relay member that has no live seat.
+    // Host-side: offer a WebRTC link to every relay member that has no live seat.
     check() {
       const room = this.room;
       if (!this.connected || room.role !== "host" || room.busy) return;
@@ -209,7 +218,8 @@
         }
         if (offer?.creating) continue;
         if (offer && room.pending.has(offer.inviteId)) {
-          if (now - offer.at < offerTimeoutMs) continue;
+          // TURN gathering and relayed connectivity checks can outlast the direct-path budget.
+          if (now - offer.at < (room.turnServer ? turnOfferTimeoutMs : offerTimeoutMs)) continue;
           room.cancelInvite(offer.inviteId);
         }
         // Rejected introductions (for example, a closed lobby) retry slowly.
@@ -305,6 +315,7 @@
       const socket = this.socket;
       this.socket = null;
       this.session = null;
+      this.room.turnServer = undefined;
       this.answering = null;
       socket?.disconnect();
     }

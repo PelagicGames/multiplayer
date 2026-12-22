@@ -22,9 +22,10 @@ signaling service** with room codes, WebSocket transport and HTTP long-polling
 fallback. Applications opt into this service separately from manual connections.
 
 [relay-room.js](./relay-room.js) (`window.RelayRoom`) connects a `PeerRoom` to
-that service: the host offers a direct WebRTC link to each relay member, so
-players type a room code instead of exchanging invite/answer codes. Gameplay
-still travels directly between browsers. `RelayRoom.fromPage({ room, onChange,
+that service: the host offers a WebRTC link to each relay member, so
+players type a room code instead of exchanging invite/answer codes. WebRTC
+prefers a direct path and can fall back to a separately configured TURN server.
+`RelayRoom.fromPage({ room, onChange,
 onError })` returns `null` unless the page URL contains `?relay`; the service
 address comes from [relay-config.js](./relay-config.js). On loopback pages only,
 `?relay=http://127.0.0.1:8766` overrides it for local testing. While a member's
@@ -94,9 +95,10 @@ It forwards bounded **WebRTC data-channel SDP offers and answers** between
 authenticated members of one game-scoped room. It does not accept arbitrary
 gameplay messages, host game state, store an SDP inbox, or relay media.
 
-**Signaling is not TURN.** Across restrictive NATs/firewalls, WebRTC may still
-need a separately configured TURN server. TURN credentials and access controls
-are a separate deployment concern.
+**Signaling is not TURN.** Across restrictive NATs/firewalls, signaling may
+succeed while the game waits for a WebRTC connection. Configure the optional
+[coturn fallback](#coturn-fallback-on-azure) to carry encrypted WebRTC traffic
+when a direct connection is unavailable.
 
 Rooms belong to the server, not a designated creator. Members may negotiate
 connections with any connected member of their room. This makes future game
@@ -106,6 +108,78 @@ The demo mesh is not a recommendation for large games' network topology.
 
 All rooms, sessions, limits and consumed-ticket records are **in memory**.
 Restarting the process loses them; clients must create/join fresh rooms.
+
+## coturn fallback on Azure
+
+Keep the Socket.IO service on App Service. Run coturn on a separate Linux VM
+with a static public IPv4 address and a DNS name (for example `turn.example.com`).
+App Service's HTTPS endpoint is not a TURN listener and cannot expose coturn's
+UDP relay ports.
+
+1. Install your Linux distribution's `coturn` package. Set the VM's Azure NSG
+   and OS firewall to allow **3478/UDP** and **443/TCP**, plus the
+   **49152–49251/UDP** relay range from the internet. Restrict SSH to an
+   administrator's IP. Use a publicly trusted TLS certificate for the TURN DNS
+   name; configure certificate renewal and make the key readable only by the
+   coturn service and its administrators.
+2. Configure `/etc/turnserver.conf` on the VM. Substitute the DNS name,
+   certificate paths, and Azure public/private IP addresses. Generate a separate
+   random secret (for example with `openssl rand -hex 32`) and enter it where
+   indicated. Keep the populated config outside the repository and readable
+   only by the service and its administrators.
+
+   ```ini
+   listening-ip=<vm-private-ip>
+   relay-ip=<vm-private-ip>
+   external-ip=<vm-public-ip>/<vm-private-ip>
+   listening-port=3478
+   tls-listening-port=443
+   min-port=49152
+   max-port=49251
+   realm=turn.example.com
+   cert=<full-chain-pem-path>
+   pkey=<private-key-pem-path>
+   use-auth-secret
+   static-auth-secret=<generated-secret>
+   no-cli
+   no-dtls
+   no-tcp-relay
+   no-multicast-peers
+   denied-peer-ip=0.0.0.0-0.255.255.255
+   denied-peer-ip=10.0.0.0-10.255.255.255
+   denied-peer-ip=100.64.0.0-100.127.255.255
+   denied-peer-ip=127.0.0.0-127.255.255.255
+   denied-peer-ip=168.63.129.16-168.63.129.16
+   denied-peer-ip=169.254.0.0-169.254.255.255
+   denied-peer-ip=172.16.0.0-172.31.255.255
+   denied-peer-ip=192.168.0.0-192.168.255.255
+   user-quota=8
+   total-quota=80
+   ```
+
+   Also deny any other internal address ranges reachable by the VM. Enable and
+   start coturn; confirm it can bind TLS port 443 under its service account and
+   monitor allocations and bandwidth. `no-tcp-relay` disables TCP **peer relay
+   endpoints**, not the browser-to-coturn TLS listener.
+3. Redeploy the signaling service with this version of the code. In its App
+   Service settings, set `SIGNAL_TURN_URLS` to
+   `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:443?transport=tcp`
+   and `SIGNAL_TURN_SECRET` to the same secret used by coturn. Restart the
+   signaling service and reload the game pages. Leave both settings unset to
+   retain STUN-only behavior.
+4. Open a game with `?relay`. Switch Wi-Fi off on the phone and test both
+   directions: host on cellular and join from Wi-Fi, then host on Wi-Fi and
+   join from cellular. In each case verify a game action reaches the other
+   player. Check coturn's traffic counters or the browser's WebRTC diagnostics
+   for a **selected** ICE candidate pair of type `relay` on a restrictive
+   network. An allocation alone doesn't show that TURN carried gameplay;
+   a `host` or `srflx` pair can still win when a direct connection works.
+
+Only admitted members receive TURN credentials, privately on their signaling
+socket. Credentials expire after 24 hours and heartbeats refresh them for
+future connections. The coturn secret is never sent to browsers. Because
+public room admission is anonymous, apply TURN limits separately and don't
+log these credentials or raw SDP.
 
 ## Room and session lifecycle
 
@@ -319,6 +393,8 @@ Use a currently supported Node.js LTS release in production.
 | `SIGNAL_TRUSTED_PROXY_IPS` | Optional comma-separated exact proxy IPs; empty by default |
 | `SIGNAL_CLIENT_IP_HEADER` | Optional header that the platform always overwrites with the client IP, for example `X-Client-IP` on Azure App Service; not with `SIGNAL_TRUSTED_PROXY_IPS` |
 | `SIGNAL_PUBLIC_TICKETS` | `true` enables the anonymous `POST /ticket` issuer; off by default |
+| `SIGNAL_TURN_URLS` | Optional comma-separated TURN URLs; requires `SIGNAL_TURN_SECRET` |
+| `SIGNAL_TURN_SECRET` | Private coturn shared secret (at least 32 bytes); requires `SIGNAL_TURN_URLS` |
 | `SIGNAL_BLOCKLIST_FILE` | Optional private JSON file; reloads without restarting |
 | `SIGNAL_BLOCKLIST_RELOAD_MS` | `5000` |
 | `SIGNAL_MONITOR_MS` | `60000` |

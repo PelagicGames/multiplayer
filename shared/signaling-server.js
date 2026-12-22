@@ -8,6 +8,7 @@ const path = require("node:path");
 const { Server } = require("socket.io");
 const { createAdmissionTicket, verifyAdmissionTicket, validateKey, gamePattern, roomPattern } = require("./signaling-auth.js");
 
+const turnTtlSeconds = 24 * 60 * 60;
 const defaults = {
   heartbeatMs: 20000, sessionTimeoutMs: 90000, roomIdleMs: 30 * 60 * 1000,
   emptyGraceMs: 2 * 60 * 1000, signalAckMs: 5000, sweepMs: 1000,
@@ -96,7 +97,7 @@ function readJson(request) {
 // Each member owns a leased session, not the room. No creator/host has special authority.
 function createSignalingServer({
   admissionKeys, allowedOrigins = [], development = false, trustedProxyIps = [], clientIpHeader,
-  publicTickets = false, limits: overrides = {}, blocklistFile, now = Date.now, logger = console
+  publicTickets = false, limits: overrides = {}, blocklistFile, turnUrls, turnSecret, now = Date.now, logger = console
 }) {
   if (!object(admissionKeys) || !Object.keys(admissionKeys).length) {
     throw new Error("Configure at least one game admission key.");
@@ -127,6 +128,13 @@ function createSignalingServer({
   }
   const ipHeader = clientIpHeader?.toLowerCase();
   if (typeof publicTickets !== "boolean") throw new Error("publicTickets must be true or false.");
+  if (turnUrls !== undefined || turnSecret !== undefined) {
+    if (!Array.isArray(turnUrls) || !turnUrls.length || turnUrls.some((url) =>
+      typeof url !== "string" || !/^turns?:(?:[a-z0-9.-]+|\[[0-9a-f:]+\])(?::\d{1,5})?(?:\?transport=(?:udp|tcp))?$/i.test(url))
+      || typeof turnSecret !== "string" || Buffer.byteLength(turnSecret) < 32) {
+      throw new Error("Configure SIGNAL_TURN_URLS with TURN URLs and SIGNAL_TURN_SECRET with a separate secret of at least 32 bytes.");
+    }
+  }
   const limits = { ...defaults, ...overrides };
   if (Object.keys(overrides).some((key) => !Object.hasOwn(defaults, key))
     || Object.values(limits).some((value) => !Number.isSafeInteger(value) || value < 1)
@@ -553,6 +561,14 @@ function createSignalingServer({
       }
     });
   }
+  function turnSettings(peer) {
+    if (!turnUrls) return {};
+    const expires = Math.floor(now() / 1000) + turnTtlSeconds;
+    const username = `${expires}:${peer.id}`;
+    // coturn's shared-secret TURN REST authentication format.
+    const credential = crypto.createHmac("sha1", turnSecret).update(username).digest("base64");
+    return { turnServer: { urls: turnUrls, username, credential } };
+  }
   io.on("connection", (socket) => {
     const peer = socket.data.peer;
     const room = rooms.get(peer.roomKey);
@@ -561,10 +577,10 @@ function createSignalingServer({
     socket.join(room.name);
     updateEmpty(room);
     socket.emit("welcome", { ...publicRoom(room), peerId: peer.id, resumeToken: socket.data.resumeToken,
-      heartbeatMs: limits.heartbeatMs, sessionTimeoutMs: limits.sessionTimeoutMs });
+      heartbeatMs: limits.heartbeatMs, sessionTimeoutMs: limits.sessionTimeoutMs, ...turnSettings(peer) });
     delete socket.data.resumeToken;
     broadcast(room);
-    action(socket, "heartbeat", () => ({ leaseExpiresAt: now() + limits.sessionTimeoutMs }));
+    action(socket, "heartbeat", () => ({ leaseExpiresAt: now() + limits.sessionTimeoutMs, ...turnSettings(peer) }));
     action(socket, "activity", () => {
       room.lastActivity = now();
       broadcast(room);
@@ -723,6 +739,7 @@ function environmentConfig(env = process.env, development = false) {
   })) if (env[name] !== undefined) limits[key] = integer(name);
   if (![undefined, "true", "false"].includes(env.SIGNAL_PUBLIC_TICKETS)) throw new Error("SIGNAL_PUBLIC_TICKETS must be true or false.");
   return { admissionKeys, development, host, port, limits, blocklistFile: env.SIGNAL_BLOCKLIST_FILE,
+    turnUrls: env.SIGNAL_TURN_URLS?.split(",").map((url) => url.trim()), turnSecret: env.SIGNAL_TURN_SECRET,
     publicTickets: env.SIGNAL_PUBLIC_TICKETS === "true", clientIpHeader: env.SIGNAL_CLIENT_IP_HEADER || undefined,
     allowedOrigins: (env.SIGNAL_ALLOWED_ORIGINS || (development ? "http://localhost:8000,http://127.0.0.1:8000" : ""))
       .split(",").filter(Boolean).map((origin) => origin.trim()),

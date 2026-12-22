@@ -17,7 +17,6 @@
   let countriesByCode = new Map(countries.map((country) => [country.code, country]));
   // Snapshot validation and host setup share these permitted turn lengths in seconds.
   const allowedTimers = new Set([5, 10, 15, 30, 45, 60]);
-  const rtcConfig = { iceServers: [{ urls: "stun:stun.l.google.com:19302" }] };
   const params = new URLSearchParams(location.search);
   const relayMode = params.has("relay");
   const roomSignaling = !relayMode && params.get("signaling") === "room";
@@ -157,7 +156,7 @@
     document.title = "Mapominoes Online · Room code";
     $("#online-mode-label").textContent = "Server-assisted WebRTC room";
     $("#menu-screen .muted").textContent = relayMode
-      ? "A relay introduces players by room code. Gameplay stays peer-to-peer. Some restrictive networks cannot connect."
+      ? "A relay introduces players by room code. Gameplay uses WebRTC and prefers a direct connection."
       : "A lightweight self-hosted signaling service introduces players. Gameplay remains peer-to-peer over WebRTC DataChannels.";
     $("#host-menu-button span").textContent = "Create one reusable room code, invite players, and run the game.";
     $("#join-menu-button span").textContent = "Join using the host's reusable room code. No answer code is needed.";
@@ -292,7 +291,7 @@
    */
   async function answerSignaledPeer(event) {
     if (pendingRoomPeers.has(event.peerId)) return;
-    const connection = new RTCPeerConnection(rtcConfig);
+    const connection = window.PeerIce.createConnection();
     pendingRoomPeers.set(event.peerId, connection);
     connection.addEventListener("datachannel", ({ channel }) => {
       setupHostChannel(connection, channel, event.peerId);
@@ -356,7 +355,7 @@
     try {
       const registration = await signalRequest(`/signal/rooms/${roomCode}/peers`, { method: "POST" });
       guestSignalPeer = registration;
-      hostConnection = new RTCPeerConnection(rtcConfig);
+      hostConnection = window.PeerIce.createConnection();
       hostChannel = hostConnection.createDataChannel("mapominoes", { ordered: true });
       setupGuestChannel();
       await hostConnection.setLocalDescription(await hostConnection.createOffer());
@@ -433,7 +432,7 @@
       if (hostChannel) retiredChannels.add(hostChannel);
       hostConnection?.close();
       hostChannel = null;
-      const connection = hostConnection = new RTCPeerConnection(rtcConfig);
+      const connection = hostConnection = window.PeerIce.createConnection(this.turnServer);
       connection.addEventListener("datachannel", ({ channel }) => {
         if (connection !== hostConnection || role !== "guest") return;
         hostChannel = channel;
@@ -455,7 +454,7 @@
     if (relay.connected) roomCode = relay.code;
     const status = $("#relay-status");
     const waiting = relay.connected && role === "guest" && !state;
-    status.textContent = waiting ? "Waiting for a direct connection to the host…"
+    status.textContent = waiting ? "Waiting for a game connection to the host…"
       : relay.connected ? "Relay connected."
         : relay.state === "connecting" ? "Connecting to the relay…"
           : relay.state === "reconnecting" ? "Reconnecting to the relay…"
@@ -871,7 +870,8 @@
       id: migrationId,
       targetId,
       expected,
-      timeout: window.setTimeout(() => abortHostMigration("Host transfer timed out."), 30000)
+      timeout: window.setTimeout(() => abortHostMigration("Host transfer timed out."),
+        relayTransport.turnServer ? window.PeerIce.turnTransferTimeoutMs : 30000)
     };
     state.activity = `Preparing to transfer hosting to ${target.name}…`;
     safeSend(peers.get(targetId)?.channel, {
@@ -965,7 +965,7 @@
    * @param {string} peerId - Existing guest identity. @returns {Promise<void>}
    */
   async function createMigrationOffer(peerId) {
-    const connection = new RTCPeerConnection(rtcConfig);
+    const connection = window.PeerIce.createConnection(relayTransport.turnServer);
     const channel = connection.createDataChannel("mapominoes-migrated", { ordered: true });
     incomingMigration.connections.set(peerId, connection);
     incomingMigration.channels.set(peerId, channel);
@@ -996,7 +996,7 @@
     }
     if (message.from !== incomingMigration.targetId
       || !validMigrationSignal(message.signal, "offer")) return;
-    const connection = new RTCPeerConnection(rtcConfig);
+    const connection = window.PeerIce.createConnection(relayTransport.turnServer);
     incomingMigration.connections.set(message.from, connection);
     connection.addEventListener("datachannel", ({ channel }) => {
       incomingMigration.channels.set(message.from, channel);
@@ -1237,7 +1237,7 @@
    */
   async function createHostedOffer(requesterId, relayId) {
     const inviteId = randomId("invite");
-    const connection = new RTCPeerConnection(rtcConfig);
+    const connection = window.PeerIce.createConnection(relayId ? relayTransport.turnServer : undefined);
     const channel = connection.createDataChannel("mapominoes", { ordered: true });
     setupHostChannel(connection, channel, inviteId);
     const invite = { connection, channel, inviteId, requesterId, relayId, answered: false, expiry: null };
@@ -1472,7 +1472,7 @@
     try {
       const code = await decodeCode($("#invite-input").value, "invite");
       if (code.description.type !== "offer") throw new Error("The invite does not contain an offer.");
-      hostConnection = new RTCPeerConnection(rtcConfig);
+      hostConnection = window.PeerIce.createConnection();
       hostConnection.addEventListener("datachannel", (channelEvent) => {
         hostChannel = channelEvent.channel;
         setupGuestChannel();

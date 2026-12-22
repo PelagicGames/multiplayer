@@ -356,7 +356,7 @@
       $("relay-copy").disabled = !relay?.connected;
       $("relay-reopen").hidden = !relay || room.role !== "host" || live;
       $("relay-wait").hidden = !live;
-      $("relay-wait").textContent = relay?.connected ? "Waiting for a direct connection to the host…" : status;
+      $("relay-wait").textContent = relay?.connected ? "Waiting for a game connection to the host…" : status;
     }
     $("connection-status").textContent = solo ? "Solo game. Everything runs locally."
       : room.busy ? "Transferring host. Keep every tab open."

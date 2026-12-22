@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
+const { EventEmitter } = require("node:events");
 
 function fixture() {
   const errors = [];
@@ -93,6 +94,51 @@ test("backing out during relay admission does not connect after the ticket arriv
   await joining;
   assert.equal(connectCount, 0);
   assert.equal(relay.state, "idle");
+});
+
+test("relay room installs TURN credentials before negotiation and clears them on leave", () => {
+  const { room } = fixture();
+  const context = vm.createContext({ window: {}, clearInterval() {}, setInterval() {} });
+  vm.runInContext(fs.readFileSync(`${__dirname}/relay-room.js`, "utf8"), context);
+  const relay = new context.window.RelayRoom({ url: "http://localhost", room });
+  const socket = Object.assign(new EventEmitter(), { disconnect() {} });
+  const turnServer = { urls: "turn:turn.example", username: "test", credential: "test" };
+  relay.socket = socket;
+  relay.listen(socket);
+  let checked = false;
+  relay.check = () => {
+    checked = true;
+    assert.equal(room.turnServer, turnServer);
+  };
+  socket.emit("welcome", { code: "ABCD2345", peerId: "host", peers: [], turnServer });
+  assert(checked);
+  relay.disconnect();
+  assert.equal(room.turnServer, undefined);
+});
+
+test("TURN offers get extra time to connect before the host retries", () => {
+  const { room } = fixture();
+  let time = 31000;
+  const context = vm.createContext({ window: {}, Date: { now: () => time } });
+  vm.runInContext(fs.readFileSync(`${__dirname}/relay-room.js`, "utf8"), context);
+  room.role = "host";
+  room.turnServer = { urls: "turn:turn.example" };
+  room.pending.set("invite", {});
+  room.cancelInvite = (id) => room.pending.delete(id);
+  const relay = new context.window.RelayRoom({ url: "http://localhost", room });
+  Object.assign(relay, { state: "connected", session: { peerId: "host" },
+    members: [{ id: "guest", connected: true }] });
+  relay.offers.set("guest", { inviteId: "invite", at: 0 });
+  const retries = [];
+  relay.offer = async (id) => { retries.push(id); };
+
+  relay.check();
+  assert(room.pending.has("invite"));
+  assert.deepEqual(retries, []);
+  time = 46000;
+  relay.check();
+  assert(!room.pending.has("invite"));
+  assert.deepEqual(retries, ["guest"]);
 });
 
 test("transfer waits for all required acknowledgements and leaves the old topology intact on abort", () => {

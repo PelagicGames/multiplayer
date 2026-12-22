@@ -292,7 +292,7 @@
       ? " Players who enter this code connect automatically; new players join between games." : ""}`;
     $("relay-wait").hidden = !joining || !live;
     $("relay-wait").textContent = !relay.connected ? relayStates[relay.state]
-      : room.role ? "Connecting directly to the host…" : `Joined room ${relay.code}. Waiting for the host to connect you…`;
+      : room.role ? "Connecting to the host…" : `Joined room ${relay.code}. Waiting for the host to connect you…`;
     $("reconnect-help").textContent = relay.connected
       ? "Reconnecting automatically through the relay. Keep this tab open to keep your score."
       : "Enter the room code (ask the host for a new one if it changed), then rejoin to keep your score.";

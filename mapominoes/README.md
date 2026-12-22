@@ -13,7 +13,7 @@ time to time, from when I was teenager.
 I decided to try making the game support online multiplayer using WebRTC,
 as a first-time experiment into WebRTC DataChannels. The manual mode has no
 server, while the room-code mode uses a small signaling server for easier
-connection setup. Gameplay remains peer-to-peer in both modes.
+connection setup. Gameplay uses WebRTC in both modes.
 
 ## Rules
 
@@ -126,7 +126,9 @@ Three connection modes are available:
   when the game starts or hosting is transferred.
 - **Shared relay**: Open [Mapominoes in room-code mode](./online.html?relay).
   Share the reusable eight-character room code with everyone joining. The
-  shared relay handles introductions; gameplay stays peer-to-peer.
+  shared relay handles introductions; a separate
+  [TURN server](../shared/README.md#coturn-fallback-on-azure), when configured,
+  carries encrypted gameplay traffic if a direct link fails.
 - **Self-hosted room code** (still in testing) uses the included lightweight signaling
   server. The host shares one reusable six-character code, which every player
   in the lobby can also see and pass on. Each guest's unique WebRTC offer and
@@ -140,10 +142,11 @@ candidates gathered so far. The code does not wait for ICE gathering to report
 while a STUN probe on an unusable interface (often IPv6) retries, Safari can
 stall, and Firefox gathers more slowly. Instead, the description is used
 1.5 seconds after the first public (server-reflexive or relay) candidate, after
-8 seconds with only local candidates, or as soon as gathering completes. Only
-finding no candidates within 20 seconds is an error. Without a TURN relay,
-players behind symmetric or carrier-grade NAT (common on mobile data) may
-still be unable to connect to each other.
+8 seconds with only local candidates, or as soon as gathering completes. When
+TURN is configured, the early timers instead wait for a relay candidate, or for
+gathering to complete, subject to the same 20-second limit. Without TURN,
+players behind symmetric or carrier-grade NAT (common on mobile data) may not
+be able to connect to each other.
 
 Country-name search and the accessible answer shortlist use
 [the generic shared answer input](../shared/answer-input.js). Map-specific
@@ -276,21 +279,15 @@ This graceful transfer requires the old host to stay connected until migration
 commits. Recovering from an unexpected host loss would require a separate
 election and signaling path.
 
-Connections use public STUN servers but no TURN relay. As a result, peers
-behind some restrictive firewalls or NAT combinations may be unable to
-connect. Offer and answer codes can reveal network connection metadata and
+Manual codes and the self-hosted six-character room-code mode use public
+STUN without TURN. Some restrictive firewalls or NAT combinations may prevent
+connections in those modes. Offer and answer codes can reveal network connection metadata and
 should only be shared with the intended players.
 
 ### Online roadmap
 
 The following improvements are planned but **not yet implemented**:
 
-- **TURN relay fallback.** Add a TURN server (managed or self-hosted coturn)
-  with short-lived credentials issued by a small endpoint. Direct connections
-  would still be preferred; the relay would only carry traffic for players
-  who cannot connect directly, such as those behind carrier-grade NAT on
-  mobile data or strict corporate networks. If credentials cannot be fetched,
-  play would continue without a relay, as it does today.
 - **Room codes out of testing.** Finish testing the room-code signaling
   server and make it available from the menus.
 - **Host-loss recovery.** Elect a new host and re-establish connections if

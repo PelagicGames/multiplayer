@@ -38,7 +38,7 @@
       <p class="muted">Online multiplayer for 2+ players, each on their own device.
         Solo runs locally; keep the local web server running while playing.
         <span id="manual-note">Online uses manual WebRTC codes.</span>
-        <span id="relay-note" hidden>Join online with a room code. Gameplay stays peer-to-peer.</span></p>
+        <span id="relay-note" hidden>Join online with a room code. Gameplay prefers a direct connection.</span></p>
     </section>
     <section id="settings-panel" class="panel" aria-labelledby="settings-title">
       <h2 id="settings-title">Next game settings</h2>
@@ -159,15 +159,15 @@
       <a href="./ATTRIBUTION.md">Artwork credits</a></footer>
   </main>
   <script src="../shared/connection-codes.js"></script>
-  <script src="../shared/peer-ice.js"></script>
-  <script src="../shared/peer-room.js"></script>
+  <script src="../shared/peer-ice.js?v=20261222"></script>
+  <script src="../shared/peer-room.js?v=20261222"></script>
   <script src="../shared/relay-config.js"></script>
-  <script src="../shared/relay-room.js?v=20261218b"></script>
+  <script src="../shared/relay-room.js?v=20261222"></script>
   <script src="../shared/answer-input.js"></script>
   <script src="./bank.js?v=20261130a"></script>
   <script src="./glass.js"></script>
   <script src="./renderer.js"></script>
   <script src="./game-rules.js?v=20261130a"></script>
-  <script src="./game.js?v=20261218b"></script>
+  <script src="./game.js?v=20261222"></script>
 </body>
 </html>

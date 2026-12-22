@@ -91,7 +91,10 @@ async function main() {
  */
 async function iceTests() {
   const start = source.indexOf("  const iceTiming = ");
-  const iceContext = vm.createContext({ window: { setTimeout, clearTimeout }, clearTimeout, RegExp });
+  const iceContext = vm.createContext({
+    window: { setTimeout, clearTimeout }, clearTimeout, RegExp,
+    RTCPeerConnection: function (config) { return Object.assign(fake(), { config }); }
+  });
   iceContext.setTimeout = setTimeout;
   vm.runInContext(fs.readFileSync(`${__dirname}/../shared/peer-ice.js`, "utf8"), iceContext);
   vm.runInContext(source.slice(start, source.indexOf("  async function signalRequest(")), iceContext);
@@ -158,6 +161,24 @@ async function iceTests() {
   connection.localDescription.sdp += "a=candidate:1 1 udp 1 192.0.2.1 5000 typ srflx raddr 0.0.0.0 rport 0\r\n";
   elapsed = await timed(iceContext.waitForIce(connection, timing));
   assert(elapsed >= 40 && elapsed < 150);
+
+  const turnServer = { urls: "turns:turn.example:443?transport=tcp", username: "test", credential: "test" };
+  connection = iceContext.window.PeerIce.createConnection(turnServer);
+  assert.equal(connection.config.iceServers.length, 2);
+  assert.equal(connection.config.iceServers[1], turnServer);
+  assert.notEqual(connection.config.iceTransportPolicy, "relay");
+  // TURN configured: do not send a STUN-only SDP even after the host-only deadline.
+  connection.add("srflx");
+  waiting = iceContext.waitForIce(connection, timing);
+  setTimeout(() => connection.add("relay"), 180);
+  elapsed = await timed(waiting);
+  assert(elapsed >= 180 && elapsed < 300, `late relay candidate was not included, took ${elapsed}ms`);
+
+  // Unreachable TURN must not prevent use of already gathered direct candidates.
+  connection = iceContext.window.PeerIce.createConnection(turnServer);
+  connection.add("srflx");
+  elapsed = await timed(iceContext.waitForIce(connection, timing));
+  assert(elapsed >= 300, `expected bounded TURN gathering, took ${elapsed}ms`);
   console.log("ICE gathering wait tests passed.");
 }
 

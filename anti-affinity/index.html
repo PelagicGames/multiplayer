@@ -104,8 +104,8 @@
         limit. Manual WebRTC codes; some restricted networks cannot connect.
         Keep this tab open. No accounts or game server.</p>
       <p class="muted" id="relay-note" hidden>3 or more players, each on their own device. A relay
-        server introduces players by room code; gameplay stays peer-to-peer. Some restricted
-        networks cannot connect. Keep this tab open. No accounts.</p>
+        server introduces players by room code; gameplay prefers a direct connection.
+        Keep this tab open. No accounts.</p>
     </section>
 
     <section class="panel" id="host-screen" hidden aria-labelledby="host-title">
@@ -266,12 +266,12 @@
       <a href="./ATTRIBUTION.md">Question sources</a></footer>
   </main>
   <script src="../shared/connection-codes.js?v=20261128"></script>
-  <script src="../shared/peer-ice.js"></script>
-  <script src="../shared/peer-room.js"></script>
+  <script src="../shared/peer-ice.js?v=20261222"></script>
+  <script src="../shared/peer-room.js?v=20261222"></script>
   <script src="../shared/relay-config.js"></script>
-  <script src="../shared/relay-room.js?v=20261218b"></script>
+  <script src="../shared/relay-room.js?v=20261222"></script>
   <script src="./questions.js"></script>
   <script src="./game-rules.js"></script>
-  <script src="./game.js"></script>
+  <script src="./game.js?v=20261222"></script>
 </body>
 </html>

@@ -156,8 +156,10 @@ page-source lookup; it is **obfuscation, not encryption or authentication**.
 A determined user can enumerate the pool against the token, recognise originals,
 inspect the attribution records, or alter the host. Preventing that would
 require trusted server-side answer validation. Public Google STUN
-helps establish peer links; there is no configured TURN fallback, so restrictive
-networks may not connect. Invites contain connection metadata; share privately.
+helps establish peer links. In room-code mode (`?relay`), a configured
+[TURN server](../shared/README.md#coturn-fallback-on-azure) can carry gameplay
+if a direct link fails. Manual invites use STUN only and restrictive networks
+may not connect. Invites contain connection metadata; share privately.
 Reloading loses the in-memory game and reconnect identity.
 
 Seeded geometry is deterministic for the same source dimensions and settings.

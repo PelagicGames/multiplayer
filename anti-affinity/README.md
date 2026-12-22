@@ -111,9 +111,10 @@ The host shares the code or an invite link; joining players connect
 automatically. A guest whose connection drops reconnects automatically while
 both tabs stay open, including after a host transfer. If the relay connection
 itself ends, the host can reopen it for a new code without ending the game.
-Gameplay still travels directly between browsers; the relay only exchanges
-connection details. The service sees room codes, connection metadata and IP
-addresses, but not names, votes or scores.
+Gameplay uses WebRTC and prefers a direct path. When configured, a separate
+[TURN server](../shared/README.md#coturn-fallback-on-azure) can carry encrypted
+game traffic if direct connectivity fails. The signaling service only
+exchanges connection details; it does not see names, votes or scores.
 
 ## Questions
 
