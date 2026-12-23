@@ -21,6 +21,34 @@
   // Selection drives vocabulary conversion; `pending` coalesces concurrent requests for the same script asset.
   let selected = "world";
   const pending = new Map();
+  const pickers = new Set();
+  function installCustom(prepared) {
+    const config = prepared.config;
+    if (!config) {
+      delete window.MapominoesMapData.custom;
+      const index = catalog.findIndex((map) => map.id === "custom");
+      if (index >= 0) catalog.splice(index, 1);
+      for (const select of pickers) for (const option of [...select.options]) if (option.value === "custom") option.remove();
+      return;
+    }
+    const countries = config.regions.map((r) => ({
+      code: r.id, name: r.name, common: r.name, aliases: r.aliases || [], borders: r.borders,
+      position: r.position
+    }));
+    const mapData = config.map.type === "image" ? { type: "image", src: prepared.resolve(config.map.src) }
+      : { type: "FeatureCollection", features: config.map.features.map((feature) => ({
+        ...feature, properties: { ...feature.properties, name: countries.find((r) => r.code === feature.properties.code).name }
+      })) };
+    window.MapominoesMapData.custom = { countries, mapData };
+    let entry = catalog.find((map) => map.id === "custom");
+    if (!entry) { entry = { id: "custom" }; catalog.push(entry); }
+    entry.name = config.name;
+    for (const select of pickers) {
+      let option = [...select.options].find((o) => o.value === "custom");
+      if (!option) { option = document.createElement("option"); option.value = "custom"; select.append(option); }
+      option.textContent = config.name;
+    }
+  }
 
   /** Returns a loaded map or injects its catalogue-approved script once and shares that pending promise.
    * @param {string} id - Catalogue map identifier.
@@ -88,6 +116,7 @@
     select.value = id;
     label.append(select);
     parent.prepend(label);
+    pickers.add(select);
     return select;
   }
 
@@ -114,7 +143,7 @@
 
   // Public API shared by game setup and menu pages; `get` reads the currently cached global map data.
   window.MapominoesMaps = {
-    catalog, load, picker, updateVocabulary,
+    catalog, load, picker, updateVocabulary, installCustom,
     /** Replaces country wording with region wording only for alternative maps.
      * @param {string} value - User-facing string in singular/plural and title-case forms.
      * @returns {string} Wording appropriate to the active map.

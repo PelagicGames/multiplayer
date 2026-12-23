@@ -379,6 +379,31 @@ Custom loggers must provide `info`, `warn` and `error` methods.
 
 ## Deployment
 
+### Custom packs and room passwords
+
+Custom pack loading, validation and file transfer happen in browsers over
+WebRTC, not through this signaling service. The server never fetches pack URLs,
+decodes images or extracts archives. See the [player/author guide](./CUSTOM-CONTENT.md).
+
+Optional room passwords are verified before admitting a new socket to a room.
+The server retains only a random salt and scrypt-derived verifier in memory;
+passwords/verifiers are never put in tickets, room broadcasts, invite URLs,
+game snapshots or logs. Resumes use the existing private session credential.
+Password checks survive host changes because the signaling room owns them.
+Restarting the server loses rooms and password verifiers as before.
+
+Default new-admission limits are 12 attempts/IP/minute and a 10-minute
+temporary admission block after five failed room/password guesses within
+one minute. Fresh sockets and tickets do not reset those budgets; authenticated
+resumes remain separate. Existing global/IP handshake and message limits
+continue to apply. At most four scrypt jobs run at once; excess requests fail
+explicitly. Limits are per server process, not a distributed ban service.
+Clients sharing a public IP share its budgets. Configure the trusted client-IP
+source correctly behind a proxy; arbitrary forwarding headers are not trusted.
+
+Deploy this server update before enabling passwords on the updated clients.
+Static game files and this backend require separate deployments.
+
 Install with `npm --prefix shared ci --omit=dev`, configure the environment,
 then run `npm --prefix shared start` under your host's process manager.
 Production refuses to start without game keys and an explicit origin list.
@@ -399,6 +424,10 @@ Use a currently supported Node.js LTS release in production.
 | `SIGNAL_BLOCKLIST_RELOAD_MS` | `5000` |
 | `SIGNAL_MONITOR_MS` | `60000` |
 | `SIGNAL_REJECTION_LOGS_PER_MINUTE` | `60` |
+| `SIGNAL_ADMISSIONS_PER_IP_PER_MINUTE` | `12` new room admissions per IP |
+| `SIGNAL_FAILED_JOINS_BEFORE_BLOCK` | `5` incorrect room/password guesses per IP/window |
+| `SIGNAL_JOIN_BLOCK_MS` | `600000` temporary new-admission block |
+| `SIGNAL_MAX_PASSWORD_JOBS` | `4` concurrent scrypt jobs |
 | `SIGNAL_GAMES` | Development-only game IDs; default `example-a,example-b` |
 | `SIGNAL_HEARTBEAT_MS` | `20000` |
 | `SIGNAL_SESSION_TIMEOUT_MS` | `90000`; must exceed heartbeat interval |

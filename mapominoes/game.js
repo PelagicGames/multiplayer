@@ -74,6 +74,20 @@
   const mapPicker = window.MapominoesMaps.picker(setupForm);
   const requestedMap = new URLSearchParams(location.search).get("map") || "world";
   if (window.MapominoesMaps.catalog.some((map) => map.id === requestedMap)) mapPicker.value = requestedMap;
+  let contentPicker;
+  const content = new window.PackSession({
+    game: "mapominoes", send() {}, isHost: () => true, hostId: () => null,
+    install(prepared) {
+      window.MapominoesMaps.installCustom(prepared);
+      mapPicker.value = prepared.config ? "custom" : "world";
+    },
+    onChange() { contentPicker?.render(); },
+    onError(cause) { document.querySelector("#setup-error").textContent = cause.message; console.error(cause); }
+  });
+  contentPicker = window.PackPicker.create({
+    parent: setupForm, game: "mapominoes", label: "Custom map", session: content,
+    canEdit: () => !state, changed() {}, onError: content.onError
+  });
 
   /** Returns the display name for a player index, using a second-person label in solo mode.
    * @param {number} index - Zero-based player index.
@@ -503,6 +517,7 @@
     mapPicker.disabled = true;
     error.textContent = "";
     try {
+      if (content.busy) throw new Error("Wait for the map to finish loading.");
       const data = await window.MapominoesMaps.load(id);
       countries = data.countries;
       countriesByCode = new Map(countries.map((country) => [country.code, country]));

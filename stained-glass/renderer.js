@@ -3,9 +3,11 @@
   "use strict";
   const glass = window.StainedGlass;
   const sources = new Map(), frames = new Map();
+  const sourceKey = (id) => `${id}:${window.StainedGlassImages.find((image) => image.id === id)?.src}`;
 
   async function load(id) {
-    if (sources.has(id)) return sources.get(id);
+    const cacheKey = sourceKey(id);
+    if (sources.has(cacheKey)) return sources.get(cacheKey);
     const entry = window.StainedGlassImages.find((image) => image.id === id);
     if (!entry) throw new Error("Unknown source image.");
     const title = entry.title || "mystery image";
@@ -31,12 +33,12 @@
     const pixels = glass.preparePixels(context.getImageData(0, 0, canvas.width, canvas.height));
     const result = { image, pixels };
     if (sources.size >= 8) sources.delete(sources.keys().next().value);
-    sources.set(id, result);
+    sources.set(cacheKey, result);
     return result;
   }
 
   async function panes(id, count, seed, requestedModes = glass.modes) {
-    const key = `${id}:${count}:${seed}:${requestedModes.join(",")}`;
+    const key = `${sourceKey(id)}:${count}:${seed}:${requestedModes.join(",")}`;
     if (frames.has(key)) return frames.get(key);
     const { pixels } = await load(id);
     await new Promise((resolve) => setTimeout(resolve, 0));
@@ -87,5 +89,5 @@
     context.drawImage(source, 0, 0);
   }
 
-  window.StainedGlassRenderer = { load, panes, prepare, draw };
+  window.StainedGlassRenderer = { load, panes, prepare, draw, clear() { sources.clear(); frames.clear(); } };
 })();

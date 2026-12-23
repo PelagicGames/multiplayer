@@ -125,6 +125,7 @@ test("TURN credentials are private to admitted peers, expire, and refresh via he
     SIGNAL_ADMISSION_KEYS: JSON.stringify(testKeys),
     SIGNAL_TURN_URLS: turnUrls.join(", "), SIGNAL_TURN_SECRET: turnSecret
   });
+
   assert.deepEqual(config.turnUrls, turnUrls);
   assert.throws(() => createSignalingServer({ ...config, allowedOrigins: [origin], turnSecret: undefined }),
     /Configure SIGNAL_TURN_URLS/);
@@ -148,8 +149,71 @@ test("TURN credentials are private to admitted peers, expire, and refresh via he
   assert.notEqual(heartbeat.turnServer.credential, guest.welcome.turnServer.credential);
 });
 
-test("admission rejects missing, expired, tampered, wrong-game, wrong-room and reused tickets", async (t) => {
+test("optional room passwords gate new seats but not authenticated resumes and never enter public messages", async (t) => {
   const f = await fixture(t);
+  const password = "test-only-room-password";
+  await assert.rejects(f.connect({ password: "short" }), (error) => error.data.code === "invalid_request");
+  const host = await f.connect({ password });
+  const roomCode = host.welcome.code;
+  await assert.rejects(f.connect({ action: "join", roomCode }), (error) => error.data.code === "unauthorized");
+  await assert.rejects(f.connect({ action: "join", roomCode, password: "incorrect" }), (error) => error.data.code === "unauthorized");
+  const guest = await f.connect({ action: "join", roomCode, password });
+  const resumed = await f.connect({ action: "resume", roomCode, resumeToken: guest.welcome.resumeToken });
+  assert.equal(resumed.welcome.peerId, guest.welcome.peerId);
+  assert(!JSON.stringify([host.welcome, guest.welcome, f.logs]).includes(password));
+  assert.equal(host.welcome.passwordProtected, true);
+  assert.equal(host.welcome.password, undefined);
+  const open = await f.connect();
+  assert.equal(open.welcome.passwordProtected, false);
+  await f.connect({ action: "join", roomCode: open.welcome.code });
+});
+
+test("failed password guesses temporarily block the source IP across rooms without blocking another IP", async (t) => {
+  const f = await fixture(t, { clientIpHeader: "X-Forwarded-For",
+    limits: { failedJoinsBeforeBlock: 2, joinBlockMs: 1000 } });
+  const password = "test-only-room-password";
+  const host = await f.connect({ password }, fromIp("198.51.100.1"));
+  const auth = { action: "join", roomCode: host.welcome.code };
+  for (let i = 0; i < 2; i++) await assert.rejects(f.connect({ ...auth, password: "wrong" }, fromIp("198.51.100.2")),
+    (error) => error.data.code === "unauthorized");
+  await assert.rejects(f.connect({ ...auth, password }, fromIp("198.51.100.2")), (error) => error.data.code === "rate_limited");
+  await assert.rejects(f.connect({}, fromIp("198.51.100.2")), (error) => error.data.code === "rate_limited");
+  await f.connect({ ...auth, password }, fromIp("198.51.100.3"));
+  f.advance(1001);
+  await f.connect({ ...auth, password }, fromIp("198.51.100.2"));
+});
+
+test("admission attempts share an IP budget even with fresh sockets and tickets", async (t) => {
+  const f = await fixture(t, { limits: { admissionsPerIpPerMinute: 2 } });
+  await f.connect();
+  await f.connect();
+  await assert.rejects(f.connect(), (error) => error.data.code === "rate_limited");
+  f.advance(60001);
+  await f.connect();
+});
+
+test("HTTP room-code guesses also trigger temporary admission blocks", async (t) => {
+  const f = await fixture(t, { publicTickets: true, limits: { failedJoinsBeforeBlock: 2 } });
+  const request = () => fetch(`${f.url}/ticket`, { method: "POST",
+    headers: { Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ gameId: "alpha", action: "join", roomCode: "ZZZZZZZZ" }) });
+  assert.equal((await request()).status, 400);
+  assert.equal((await request()).status, 400);
+  assert.equal((await request()).status, 429);
+  await assert.rejects(f.connect(), (error) => error.data.code === "rate_limited");
+});
+
+test("password derivation refuses excess concurrent work rather than accumulating a hash-job queue", async (t) => {
+  const f = await fixture(t, { limits: { maxPasswordJobs: 1 } });
+  const results = await Promise.allSettled([
+    f.connect({ password: "first-test-password" }), f.connect({ password: "second-test-password" })
+  ]);
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.find((result) => result.status === "rejected").reason.data.code, "capacity");
+});
+
+test("admission rejects missing, expired, tampered, wrong-game, wrong-room and reused tickets", async (t) => {
+  const f = await fixture(t, { limits: { admissionsPerIpPerMinute: 60 } });
   const a = await f.connect();
   const token = f.ticket();
   await f.connect({ ticket: token });

@@ -172,13 +172,28 @@
     markers.replaceChildren();
     if (!mapData) throw new Error("The selected map data was not loaded.");
     const d3 = window.d3;
-    const projection = d3.geoEqualEarth().fitExtent([[12, 12], [988, 500]], mapData);
+    const imageMap = mapData.type === "image";
+    const projection = imageMap ? null : d3.geoEqualEarth().fitExtent([[12, 12], [988, 500]], mapData);
     const geoPath = d3.geoPath(projection);
     // Sets make repeated feature styling checks constant-time while the map can contain many polygons per region.
     const visited = new Set(path.map((entry) => entry.code));
     const invalid = new Set(path.filter((entry) => !entry.valid).map((entry) => entry.code));
     const available = new Set(choices);
-    d3.select(land).selectAll("path").data(mapData.features).join("path")
+    if (imageMap) {
+      const image = document.createElementNS("http://www.w3.org/2000/svg", "image");
+      image.setAttribute("href", mapData.src);
+      image.setAttribute("x", "12");
+      image.setAttribute("y", "12");
+      image.setAttribute("width", "976");
+      image.setAttribute("height", "488");
+      image.setAttribute("preserveAspectRatio", "none");
+      land.append(image);
+      d3.select(land).selectAll("circle").data(countries).join("circle")
+        .attr("cx", (r) => 12 + r.position[0] * 976).attr("cy", (r) => 12 + r.position[1] * 488)
+        .attr("r", 7).attr("stroke", "#111")
+        .attr("fill", (r) => invalid.has(r.code) ? "#f26f5b" : visited.has(r.code) ? "#e8c95a" : available.has(r.code) ? "#75d99b" : "#fff")
+        .append("title").text((r) => r.name);
+    } else d3.select(land).selectAll("path").data(mapData.features).join("path")
       .attr("class", (feature) => {
         const code = featureOwner(feature, countries);
         return ["map-country",
@@ -189,7 +204,14 @@
       .attr("d", geoPath)
       .append("title").text((feature) => `${feature.properties.name}${feature.properties.disputed || disputedNames.has(feature.properties.name) ? " (disputed region)" : ""}`);
     // Route elements are separate from land paths so D3 zoom can update their coordinates without resampling geography.
-    const layout = routeLayout(countries, mapData, path, projection);
+    const imagePoint = (code) => {
+      const region = countries.find((r) => r.code === code);
+      return [12 + region.position[0] * 976, 12 + region.position[1] * 488];
+    };
+    const layout = imageMap ? {
+      lines: path.slice(1).map((entry, i) => ({ start: imagePoint(path[i].code), end: imagePoint(entry.code), valid: entry.valid })),
+      markers: path.map((entry, index) => ({ point: imagePoint(entry.code), index, valid: entry.valid, code: entry.code }))
+    } : routeLayout(countries, mapData, path, projection);
     const lineElements = layout.lines.map((line) => {
       const element = document.createElementNS("http://www.w3.org/2000/svg", "line");
       element.setAttribute("class", `route-segment${line.valid ? "" : " is-invalid"}`);

@@ -1,0 +1,33 @@
+{
+  "$comment": "Mapominoes custom map schema (image or GeoJSON map). Read by shared/content-packs.js and shared/validate-content.mjs. Every pack also needs version, game and name.",
+  "schemaVersion": 1,
+  "game": "mapominoes",
+  "fields": {
+    "regions": {
+      "type": "records", "min": 1, "max": 500,
+      "fields": {
+        "name": { "type": "text", "max": 200 },
+        "aliases": { "type": "array", "max": 20, "items": { "type": "text", "max": 200 }, "optional": true },
+        "borders": { "type": "array", "max": 500, "distinct": true, "items": { "type": "id-ref", "records": "regions", "notSelf": true } },
+        "position": { "type": "array", "min": 2, "max": 2, "items": { "type": "number", "min": 0, "max": 1 }, "optional": true,
+          "help": "Positions are [x,y] fractions of the image, from 0 to 1." }
+      }
+    },
+    "map": {
+      "type": "variant", "on": "type",
+      "variants": {
+        "image": { "type": "object", "fields": { "type": { "type": "const", "value": "image" }, "src": { "type": "asset" } } },
+        "FeatureCollection": { "type": "geojson", "records": "regions", "key": "code", "maxPoints": 50000, "maxPolygons": 100, "maxRings": 20, "maxRingPoints": 10000 }
+      }
+    }
+  },
+  "rules": [
+    { "rule": "reciprocal", "records": "regions", "field": "borders" },
+    { "rule": "required-when", "when": { "field": "map.type", "equals": "image" }, "records": "regions", "field": "position",
+      "message": "Image maps need a [x,y] position for every region, with both values between 0 and 1." },
+    { "rule": "unique-names", "records": "regions", "names": ["name", "aliases"], "strict": true },
+    { "rule": "connected", "records": "regions", "field": "borders", "strict": true,
+      "message": "The map has disconnected regions; connect them with reciprocal borders (including any permitted crossings)." },
+    { "rule": "winding", "field": "map", "exterior": "clockwise", "strict": true }
+  ]
+}

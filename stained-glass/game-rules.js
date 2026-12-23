@@ -11,7 +11,11 @@
     return object(settings) && integer(settings.rounds, 1, 50) && integer(settings.seconds, 2, 120)
       && settings.mode === "point" && Array.isArray(settings.panes)
       && settings.panes.length === paneCounts.length
-      && settings.panes.every((count, i) => count === paneCounts[i]);
+      && settings.panes.every((count, i) => count === paneCounts[i])
+      && (settings.categories === undefined || (Array.isArray(settings.categories)
+        && settings.categories.length > 0 && settings.categories.length <= 500
+        && new Set(settings.categories).size === settings.categories.length
+        && settings.categories.every((id) => typeof id === "string" && id.length > 0 && id.length <= 80)));
   }
 
   function points(stage, levels, order) {
@@ -55,6 +59,7 @@
 
   function createGame(players, settings, bank, id, solo = false, random = Math.random) {
     if (!validSettings(settings)) throw new Error("Check the round count and interval. Detail levels and point colouring are fixed.");
+    if (settings.categories) bank = bank.filter((image) => settings.categories.includes(image.category));
     if (!Array.isArray(players) || players.length < (solo ? 1 : 2) || (solo && players.length !== 1)
       || new Set(players.map((p) => p.id)).size !== players.length
       || !players.every((p) => typeof p.id === "string" && typeof p.name === "string" && p.name.trim())) {
@@ -181,7 +186,8 @@
         && integer(entry.stage, 0, game.stage) && entry.order === i + 1
         && entry.points === points(entry.stage, game.settings.panes.length + 1, entry.order))) return false;
     const image = bank.find((entry) => entry.id === game.imageId);
-    return game.answer === (["reveal", "over"].includes(game.phase) ? revealAnswer(image, answers).name : null);
+    return (!game.settings.categories || game.settings.categories.includes(image.category))
+      && game.answer === (["reveal", "over"].includes(game.phase) ? revealAnswer(image, answers).name : null);
   }
 
   function rankings(players) {

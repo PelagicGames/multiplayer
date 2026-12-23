@@ -1,0 +1,20 @@
+{
+  "$comment": "Stained Glass custom image-set schema. Read by shared/content-packs.js and shared/validate-content.mjs. Every pack also needs version, game and name.",
+  "schemaVersion": 1,
+  "game": "stained-glass",
+  "fields": {
+    "images": {
+      "type": "records", "min": 1, "max": 500,
+      "fields": {
+        "src": { "type": "asset" },
+        "category": { "type": "text", "max": 80 },
+        "answer": { "type": "text", "max": 200 },
+        "aliases": { "type": "array", "max": 20, "items": { "type": "text", "max": 200 }, "optional": true },
+        "credit": { "type": "text", "max": 500, "optional": true }
+      }
+    }
+  },
+  "rules": [
+    { "rule": "unique-names", "records": "images", "names": ["answer", "aliases"], "groupBy": "category", "strict": true }
+  ]
+}

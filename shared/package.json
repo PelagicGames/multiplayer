@@ -4,7 +4,7 @@
   "scripts": {
     "start": "node signaling-server.js",
     "dev": "node signaling-server.js --dev",
-    "test": "node --test signaling-server.test.js"
+    "test": "node --test"
   },
   "engines": {
     "node": ">=18.2.0"

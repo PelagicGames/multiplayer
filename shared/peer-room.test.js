@@ -96,6 +96,21 @@ test("backing out during relay admission does not connect after the ticket arriv
   assert.equal(relay.state, "idle");
 });
 
+test("password-protected creation fails closed against a signaling server that cannot confirm protection", async () => {
+  const { room } = fixture();
+  room.role = "host";
+  const context = vm.createContext({ window: { io(url, options) {
+    return Object.assign(new EventEmitter(), { auth: options.auth, disconnect() {},
+      connect() { queueMicrotask(() => this.emit("welcome", { code: "ABCD2345", peerId: "host", peers: [] })); } });
+  } }, AbortController, setTimeout, clearTimeout, clearInterval, console });
+  vm.runInContext(fs.readFileSync(`${__dirname}/relay-room.js`, "utf8"), context);
+  const relay = new context.window.RelayRoom({ url: "http://localhost", room });
+  relay.ticket = async () => "test-ticket";
+  await assert.rejects(relay.create("test-password"), /must be updated/);
+  assert.equal(relay.session, null);
+  assert.equal(relay.state, "idle");
+});
+
 test("relay room installs TURN credentials before negotiation and clears them on leave", () => {
   const { room } = fixture();
   const context = vm.createContext({ window: {}, clearInterval() {}, setInterval() {} });

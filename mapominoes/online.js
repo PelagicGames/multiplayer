@@ -99,6 +99,9 @@
   const relayPeerIds = new Map();
   let relay, relayId, relayHostId;
   let relayResume = null;
+  const passwords = window.RoomPasswords.create({
+    hostParent: $("#host-form"), joinParent: $("#join-form"), enabled: relayMode
+  });
 
   const maps = window.MapominoesMaps;
   const t = maps.text;
@@ -106,6 +109,36 @@
   const menuMapPicker = maps.picker($("#menu-screen"));
   const lobbyMapPicker = maps.picker($("#lobby-screen"));
   const requestedMap = new URLSearchParams(location.search).get("map") || "world";
+  let contentPicker;
+  const content = new window.PackSession({
+    game: "mapominoes",
+    send(id, body) {
+      const channel = role === "host" ? peers.get(id)?.channel : hostChannel;
+      if (!safeSend(channel, body.kind === "content-pack" ? { ...body, type: "content-pack" } : body)) throw new Error("Content could not be sent: player disconnected.");
+    },
+    isHost: () => role === "host", hostId: () => "host",
+    install(prepared) {
+      maps.installCustom(prepared);
+      const id = prepared.config ? "custom" : "world";
+      hostMapPicker.value = id;
+      menuMapPicker.value = id;
+      lobbyMapPicker.value = id;
+      if (role === "host" && state?.phase === "lobby") {
+        activateMap(id);
+        state.mapId = id;
+        state.path = [];
+        state.selections = {};
+        state.lastResult = null;
+      }
+    },
+    onChange() { contentPicker?.render(); render(); },
+    onError: (cause) => exposeError("Custom content:", cause)
+  });
+  contentPicker = window.PackPicker.create({
+    parent: $("#lobby-screen"), game: "mapominoes", label: "Custom map", session: content,
+    canEdit: () => role === "host" && state?.phase === "lobby" && !migration && !changingMap,
+    changed: broadcastSnapshot, onError: content.onError
+  });
   if (maps.catalog.some((map) => map.id === requestedMap)) {
     hostMapPicker.value = requestedMap;
     menuMapPicker.value = requestedMap;
@@ -128,7 +161,7 @@
 
   // Only the host may change maps; ignore a load completed after leaving this lobby.
   lobbyMapPicker.addEventListener("change", async () => {
-    if (role !== "host" || state?.phase !== "lobby" || migration || changingMap) return;
+    if (role !== "host" || state?.phase !== "lobby" || migration || changingMap || content.busy) return;
     const id = lobbyMapPicker.value;
     const lobby = state;
     changingMap = true;
@@ -483,7 +516,7 @@
     role = "guest";
     event.submitter.disabled = true;
     try {
-      await relay.join(code, name);
+      await relay.join(code, name, passwords.join());
     } catch (error) {
       exposeError("Could not join that room.", error);
     } finally {
@@ -545,6 +578,7 @@
    * Suppresses close notifications until queued transport events have run. @returns {void}
    */
   function closeConnections() {
+    content.reset();
     closingConnections = true;
     if (migration) clearTimeout(migration.timeout);
     migration = null;
@@ -634,7 +668,10 @@
   function broadcastSnapshot() {
     if (role !== "host" || !state) return;
     const snapshot = { type: "snapshot", state: publicState() };
-    peers.forEach(({ channel }) => safeSend(channel, snapshot));
+    peers.forEach((peer, id) => {
+      if (peer.channel.readyState === "open") content.send(id, { ...snapshot, contentVersion: content.version });
+      else content.forget(id);
+    });
     relay?.activity();
     render();
   }
@@ -700,6 +737,7 @@
         return;
       }
       peer.id = resumedPlayer?.id || randomId("player");
+      content.forget(peer.id);
       const previous = peers.get(peer.id);
       peers.set(peer.id, peer);
       if (relayMode) {
@@ -750,6 +788,7 @@
       handleProxyAnswer(peer, message);
       return;
     }
+    if (content.receive(peer.id, message)) return;
     if (message.type === "migration-relay") {
       relayMigrationSignal(peer, message);
       return;
@@ -857,7 +896,7 @@
    * @param {string} targetId - Connected successor. @returns {void}
    */
   function startHostMigration(targetId) {
-    if (role !== "host" || state.phase !== "lobby" || migration || changingMap) return;
+    if (role !== "host" || state.phase !== "lobby" || migration || changingMap || content.busy) return;
     const target = state.players.find((player) => player.id === targetId);
     if (!target?.connected || target.left || target.id === myId) return;
     closeAllPendingInvites("Open invites were cancelled because hosting is being transferred. Create a fresh invite.");
@@ -1599,12 +1638,14 @@
    * @param {MessageEvent} event - JSON DataChannel input; refreshes host liveness. @returns {void}
    */
   function handleGuestMessage(event) {
+    if (role !== "guest" || event.currentTarget !== hostChannel) return;
     lastHostMessage = Date.now();
     const message = parseMessage(event);
     if (!message) {
       exposeError("The host sent a malformed message; it was ignored.");
       return;
     }
+    if (content.receive("host", message)) return;
     if (message.type === "pong") return;
     if (["invite-code", "invite-error", "invite-answer-result", "invite-joined", "invite-cancelled"]
       .includes(message.type)) {
@@ -1651,6 +1692,10 @@
       return;
     }
     if (message.type === "snapshot") {
+      if (message.contentVersion !== content.version) {
+        exposeError("The map is not synchronized. Reconnect to the host.");
+        return;
+      }
       receiveSnapshot(message.state);
     } else if (message.type === "error" && typeof message.message === "string") {
       exposeError(message.message.slice(0, 300));
@@ -1798,6 +1843,7 @@
 
   /** Close outstanding invites and begin with a connected starter when lobby permits. @returns {void} */
   function startGame() {
+    if (content.busy) { exposeError("Wait for custom content to synchronize before starting."); return; }
     if (role !== "host" || state.phase !== "lobby" || changingMap || migration || hostPlayerConnectedCount() < 2) return;
     if (state.round === 0) state.players.forEach((player) => { player.score = 0; });
     const preferred = state.nextStarterId
@@ -1975,6 +2021,7 @@
 
   /** Render the screen selected by the replicated phase. @returns {void} */
   function render() {
+    contentPicker?.render();
     if (!state) return;
     if (state.phase === "lobby") renderLobby();
     else if (state.phase === "result") renderResult();
@@ -1985,7 +2032,7 @@
   function renderLobby() {
     showScreen("lobby");
     if (!changingMap) lobbyMapPicker.value = state.mapId || "world";
-    lobbyMapPicker.disabled = role !== "host" || Boolean(migration) || changingMap;
+    lobbyMapPicker.disabled = role !== "host" || Boolean(migration) || changingMap || content.busy;
     const list = $("#lobby-players");
     list.replaceChildren();
     state.players.forEach((player) => {
@@ -2013,7 +2060,7 @@
     if (usesRoomCode) $("#room-code").textContent = roomCode;
     $("#create-invite").disabled = !invitesOpen() || changingMap
       || (role === "guest" && (!myId || Boolean(proxyInvite && !proxyInvite.inviteId)));
-    $("#start-game").disabled = role !== "host" || hostPlayerConnectedCount() < 2 || Boolean(migration) || changingMap;
+    $("#start-game").disabled = role !== "host" || hostPlayerConnectedCount() < 2 || Boolean(migration) || changingMap || content.busy;
     $("#lobby-status").textContent = role === "host"
       ? migration
         ? `Transferring hosting to ${state.players.find((player) => player.id === migration.targetId)?.name}…`
@@ -2237,7 +2284,7 @@
       submit.disabled = true;
       try {
         if (relayMode) {
-          await relay.create();
+          await relay.create(passwords.host());
           if (role !== "host") return;
           const token = randomId("resume");
           resumeTokens.set(myId, token);

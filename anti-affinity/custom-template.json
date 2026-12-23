@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "game": "anti-affinity",
+  "name": "My preference questions",
+  "questions": [
+    {
+      "id": "weekend",
+      "prompt": "Which imaginary weekend trip would you choose?",
+      "options": ["Cloud gardens", "Crystal caves", "Moon beach", "Floating library"]
+    },
+    {
+      "id": "snack",
+      "prompt": "Which picnic snack would you bring?",
+      "options": ["Apples", "Sandwiches", "Biscuits", "Carrots"]
+    }
+  ]
+}

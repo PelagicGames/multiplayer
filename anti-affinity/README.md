@@ -16,6 +16,15 @@ strip on smaller screens. They are hidden from assistive technology and do not
 alter the rules or question choices. See [visual attribution](./ATTRIBUTION.md#emoji-illustrations)
 for the locally hosted Twemoji graphics and their license.
 
+## Custom question sets and private rooms
+
+Create a lobby, then use **Question set** to load a custom JSON file or a public
+HTTPS config URL. [Download the template](./custom-template.json) and follow
+the [custom-content instructions](../shared/CUSTOM-CONTENT.md) for editing,
+local validation, multiplayer sharing and optional passwords in `?relay` mode.
+Built-in questions remain the default. Changing sets between games clears
+the previous result; all connected and later-joining players receive the set.
+
 ## Rules
 
 - Each new game starts everyone on **4N points**, where N is the starting

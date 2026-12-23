@@ -7,7 +7,7 @@
   <meta name="theme-color" content="#edf4fa">
   <meta name="description" content="Recognise famous images one pane at a time. Play Stained Glass online or solo.">
   <title>Stained Glass | Pelagic Games</title>
-  <link rel="stylesheet" href="./styles.css?v=20261130a">
+  <link rel="stylesheet" href="./styles.css?v=20261223">
 </head>
 <body>
   <main>
@@ -49,6 +49,7 @@
       <p class="muted">Point-sampled glass at ten fixed pane counts:
         16, 24, 40, 64, 100, 160, 256, 512, 1,024 and 2,048.
         The original follows as the eleventh scored stage.</p>
+      <fieldset><legend>Categories for the next game</legend><div id="categories"></div></fieldset>
     </section>
     <section id="join-screen" class="panel" hidden>
       <h2>Join or reconnect</h2>
@@ -93,7 +94,7 @@
             placeholder="Type a title or common name">
           <ul id="guess-results" hidden></ul>
           <button id="submit-guess" type="submit" disabled>Guess selected answer</button>
-          <p class="muted">Choose from the 125 answers in this category. Fuzzy spelling and aliases are supported;
+          <p class="muted">Choose from the answers in this category. Fuzzy spelling and aliases are supported;
             arrows navigate the shortlist and Enter selects an answer.</p>
         </form>
         <p id="feedback" role="status"></p>
@@ -162,12 +163,16 @@
   <script src="../shared/peer-ice.js?v=20261222"></script>
   <script src="../shared/peer-room.js?v=20261222"></script>
   <script src="../shared/relay-config.js"></script>
-  <script src="../shared/relay-room.js?v=20261222"></script>
+  <script src="../shared/relay-room.js?v=20261223"></script>
+  <script src="../shared/room-passwords.js?v=20261223"></script>
   <script src="../shared/answer-input.js"></script>
+  <script src="../shared/content-packs.js?v=20261223"></script>
+  <script src="../shared/pack-session.js?v=20261223"></script>
+  <script src="../shared/pack-picker.js?v=20261223"></script>
   <script src="./bank.js?v=20261130a"></script>
   <script src="./glass.js"></script>
-  <script src="./renderer.js"></script>
-  <script src="./game-rules.js?v=20261130a"></script>
-  <script src="./game.js?v=20261222"></script>
+  <script src="./renderer.js?v=20261223"></script>
+  <script src="./game-rules.js?v=20261223"></script>
+  <script src="./game.js?v=20261223"></script>
 </body>
 </html>

@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "game": "mapominoes",
+  "name": "Two imaginary regions",
+  "regions": [
+    {"id": "west", "name": "West", "aliases": [], "borders": ["east"]},
+    {"id": "east", "name": "East", "aliases": [], "borders": ["west"]}
+  ],
+  "map": {
+    "type": "FeatureCollection",
+    "features": [
+      {"type": "Feature", "properties": {"code": "west"}, "geometry": {"type": "Polygon", "coordinates": [[[-4, 50], [-4, 52], [-2, 52], [-2, 50], [-4, 50]]]}},
+      {"type": "Feature", "properties": {"code": "east"}, "geometry": {"type": "Polygon", "coordinates": [[[-2, 50], [-2, 52], [0, 52], [0, 50], [-2, 50]]]}}
+    ]
+  }
+}

@@ -18,6 +18,21 @@ const answerFor = (game) => rules.revealAnswer(bank.find((image) => image.id ===
 const guess = (game, id, answer, now, stage = game.stage, round = game.round) =>
   rules.guess(game, id, answer, round, stage, bank, answers, now);
 
+test("category selections restrict the deck and snapshots, rejecting empty or malformed selections", () => {
+  const mixed = [...bank, { ...bank[0], id: "object-image", category: "objects",
+    salt: "object", answerToken: rules.answerToken("a-object", "object") }];
+  const selected = { ...settings, rounds: 5, categories: ["objects"] };
+  const game = rules.createGame(players, selected, mixed, "custom", false, () => 0.5);
+  assert.deepEqual(game.deck, Array(5).fill("object-image"));
+  const active = rules.nextRound(game, 42);
+  const snapshot = rules.publicGame(active, mixed, answers);
+  assert(rules.validPublicGame(snapshot, mixed, answers));
+  assert(!rules.validPublicGame({ ...snapshot, settings: { ...selected, categories: ["art"] } }, mixed, answers));
+  assert(!rules.validSettings({ ...settings, categories: [] }));
+  assert(!rules.validSettings({ ...settings, categories: ["art", "art"] }));
+  assert.throws(() => rules.createGame(players, { ...settings, categories: ["missing"] }, mixed, "empty"), /Missing image bank/);
+});
+
 test("linear level scoring and global reciprocal order include all ten panes and the original", () => {
   assert.equal(rules.points(0, 5, 1), 1000);
   assert.equal(rules.points(1, 5, 2), 400);

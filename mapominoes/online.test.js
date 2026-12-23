@@ -61,6 +61,15 @@ assert(!context.validSnapshot({ ...snapshot, mapId: "world" }));
 assert(!context.validSnapshot({ ...snapshot, mapId: "missing" }));
 assert(context.validSnapshot({ ...snapshot, mapId: undefined,
   path: [{ code: "FRA", player: 0, valid: true, reasons: [] }] }), "Legacy snapshots default to world");
+const guestContext = vm.createContext({
+  role: "host", hostChannel: {}, lastHostMessage: 0,
+  parseMessage() { throw new Error("Inactive guest handler must not parse host traffic."); }
+});
+vm.runInContext(source.slice(source.indexOf("  function handleGuestMessage("), source.indexOf("  async function receiveSnapshot(")), guestContext);
+guestContext.handleGuestMessage({ currentTarget: guestContext.hostChannel });
+guestContext.role = "guest";
+guestContext.handleGuestMessage({ currentTarget: {} });
+assert.equal(guestContext.lastHostMessage, 0, "Retired guest listeners must not double-dispatch content acknowledgements after host transfer");
 
 /** Check compression fallback, legacy answers and malformed/wrong-kind rejection.
  * @returns {Promise<void>} Rejects on an assertion failure.

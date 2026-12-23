@@ -25,6 +25,17 @@ If image preparation fails, the error includes the source path and either
 the HTTP status, a decode failure, or advice to restart the local web server.
 Restart the server with the command above and reload the page before retrying.
 
+## Custom image sets and category selection
+
+Under **Next game settings**, tick any built-in categories or load a custom
+image set using **Transfer file** or **File URL**. The host selects for all
+players; custom and built-in sets are not mixed.
+[Download the template](./custom-template.json) and follow the
+[custom-content instructions](../shared/CUSTOM-CONTENT.md) for supplying images,
+local validation, multiplayer sharing and optional `?relay` room passwords.
+Solo custom packs can load external images; the no-external-requests description
+above applies to built-in solo play.
+
 ## Tuning and comparison
 
 Configure **1-50 rounds** and **2-120 seconds per stage**. Defaults are four

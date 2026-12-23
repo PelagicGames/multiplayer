@@ -50,6 +50,14 @@ text link back to its parent menu.
 
 ## Alternative maps
 
+For your own geography or fictional world, use a custom
+[image-map template](./custom-template.json) or
+[GeoJSON template](./geojson-template.json). Load it through **Custom map**
+in solo/local setup or the online lobby. Both **Transfer file** and
+**File URL** are supported, including multiplayer and host transfer.
+See the [custom-content guide](../shared/CUSTOM-CONTENT.md) for populating
+templates, hosting assets, local validation and optional `?relay` room passwords.
+
 World countries remain the default. Each menu and game setup offers a map
 selector; solo play now has a setup screen before the random starting place
 is chosen. Searches, move validation, available choices, and result maps all

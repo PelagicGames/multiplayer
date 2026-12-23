@@ -1,9 +1,9 @@
 // Copyright (C) 2026 Pelagic Games
 (() => {
   "use strict";
-  const rules = window.StainedGlassRules, bank = window.StainedGlassBank.questions;
-  const answers = window.StainedGlassBank.answers;
-  const coverage = window.StainedGlassBank.coverage;
+  const rules = window.StainedGlassRules, builtIn = window.StainedGlassBank;
+  let bank = builtIn.questions, answers = builtIn.answers, coverage = builtIn.coverage;
+  let bankVersion = builtIn.version;
   window.StainedGlassImages = bank;
   const renderer = window.StainedGlassRenderer;
   const $ = (id) => document.getElementById(id);
@@ -37,9 +37,9 @@
 
   const room = new window.PeerRoom({
     gameId: "stained-glass-v2", canJoin: open,
-    getTransferState: () => ({ game, settings, serial, bankVersion: window.StainedGlassBank.version }),
+    getTransferState: () => ({ game, settings, serial, bankVersion }),
     onTransfer(payload) {
-      if (!payload || payload.bankVersion !== window.StainedGlassBank.version
+      if (!payload || payload.bankVersion !== bankVersion
         || !rules.validSettings(payload.settings) || !Number.isSafeInteger(payload.serial)
         || (payload.game && (payload.game.phase !== "over"
           || !rules.validPublicGame(rules.publicGame(payload.game, bank, answers), bank, answers)
@@ -68,6 +68,49 @@
     onStatus: render,
     onError: error
   });
+  let contentPicker;
+  const content = window.PackSession.forRoom({
+    room, game: "stained-glass",
+    install(prepared) {
+      const config = prepared.config;
+      bankVersion = config ? "custom-v1" : builtIn.version;
+      answers = config ? config.images.map((image) => ({
+        id: image.id, name: image.answer, aliases: image.aliases || [], category: image.category,
+        credit: image.credit || "Custom image; supplied by the host"
+      })) : builtIn.answers;
+      bank = config ? config.images.map((image) => ({
+        id: image.id, src: prepared.resolve(image.src), category: image.category,
+        salt: image.id, answerToken: rules.answerToken(image.id, image.id)
+      })) : builtIn.questions;
+      coverage = config ? { categories: [...new Set(config.images.map((image) => image.category))].map((id) => ({ id, name: id })) }
+        : builtIn.coverage;
+      window.StainedGlassImages = bank;
+      renderer.clear();
+      reset();
+      settings = { ...rules.defaults, panes: [...rules.defaults.panes] };
+      $("bank-status").textContent = config ? `${config.name}: ${bank.length} custom images ready.` : `${bank.length} built-in images ready.`;
+      fillCategories();
+    },
+    onChange() { contentPicker?.render(); render(); }, onError: error
+  });
+  contentPicker = window.PackPicker.create({
+    parent: $("settings-panel"), game: "stained-glass", label: "Image set", session: content,
+    canEdit: () => (!room.role || owner()) && open() && !room.busy,
+    changed() { if (owner() && room.role) publish(); }, onError: error
+  });
+  function fillCategories() {
+    $("categories").replaceChildren();
+    coverage.categories.forEach((category) => {
+      const label = node("label");
+      const input = node("input");
+      input.type = "checkbox";
+      input.value = category.id;
+      input.checked = !settings.categories || settings.categories.includes(category.id);
+      label.append(input, document.createTextNode(` ${category.name}`));
+      $("categories").append(label);
+    });
+  }
+  fillCategories();
   const params = new URLSearchParams(location.search);
   const relayMode = params.has("relay");
   let relay;
@@ -75,15 +118,23 @@
     try { relay = window.RelayRoom.fromPage({ room, onChange: render, onError: error }); }
     catch (cause) { error(cause); }
   }
+  const passwords = window.RoomPasswords.create({
+    hostParent: $("menu-screen"), joinParent: $("relay-join"), enabled: Boolean(relay)
+  });
 
   function fillSettings() {
     $("rounds").value = String(settings.rounds);
     $("seconds").value = String(settings.seconds);
+    fillCategories();
   }
 
   function readSettings() {
     const result = { ...rules.defaults, panes: [...rules.paneCounts],
-      rounds: Number($("rounds").value), seconds: Number($("seconds").value) };
+      rounds: Number($("rounds").value), seconds: Number($("seconds").value),
+      categories: [...$("categories").querySelectorAll("input:checked")].map((input) => input.value) };
+    if (!result.categories.length || !bank.some((image) => result.categories.includes(image.category))) {
+      throw new Error("Select at least one category with playable images.");
+    }
     if (!rules.validSettings(result)) {
       throw new Error("Choose 1-50 rounds and 2-120 seconds per stage.");
     }
@@ -93,7 +144,7 @@
   function publish() {
     if (!owner() || room.busy) return;
     const snapshot = { kind: "snapshot", version: 1, epoch: solo ? 0 : room.epoch,
-      serial: ++serial, hostTime: Date.now(), settings, bankVersion: window.StainedGlassBank.version,
+      serial: ++serial, hostTime: Date.now(), settings, bankVersion,
       game: rules.publicGame(game, bank, answers) };
     if (solo) message(room.id, snapshot);
     else for (const player of room.roster) if (player.connected) room.sendTo(player.id, snapshot);
@@ -127,7 +178,7 @@
   function message(id, body) {
     if (body.kind === "snapshot") {
       if (id !== (solo ? room.id : room.hostId) || body.version !== 1
-        || body.bankVersion !== window.StainedGlassBank.version
+        || body.bankVersion !== bankVersion
         || body.epoch !== (solo ? 0 : room.epoch) || !Number.isSafeInteger(body.serial)
         || !Number.isFinite(body.hostTime) || !rules.validSettings(body.settings)
         || !rules.validPublicGame(body.game, bank, answers)) throw new Error("Invalid Stained Glass snapshot or mismatched question bank.");
@@ -285,7 +336,7 @@
     $("answer-title").textContent = revealed ? visible.answer : "";
     $("image-credit").hidden = !revealed;
     $("image-credit").textContent = revealed ? `${rules.revealAnswer(image, answers).credit}.` : "";
-    if (revealed) {
+    if (revealed && !content.pack) {
       const creditLink = node("a", " Image source and licence");
       creditLink.href = "./BANK-ATTRIBUTION.md";
       $("image-credit").append(creditLink);
@@ -332,6 +383,7 @@
   }
 
   function render() {
+    contentPicker?.render();
     const inSession = solo || Boolean(room.role);
     const lobby = inSession && (!visible || visible.phase === "over");
     $("menu-screen").hidden = inSession || joining;
@@ -364,7 +416,7 @@
           : "Host connection unavailable. Keep this tab open to reconnect.";
     for (const input of $("settings-panel").querySelectorAll("input, select")) input.disabled = room.busy;
     $("start-game").textContent = visible?.phase === "over" ? "Start new game" : "Start game";
-    $("start-game").disabled = room.busy || (!solo && (room.roster.length < 2 || room.roster.some((p) => !p.connected)));
+    $("start-game").disabled = room.busy || content.busy || (!solo && (room.roster.length < 2 || room.roster.some((p) => !p.connected)));
     $("create-invite").disabled = inviteBusy || room.busy;
     $("accept-answer").disabled = inviteBusy || room.busy;
     $("room-title").textContent = visible?.phase === "over" ? "Game over · Lobby" : "Lobby";
@@ -437,7 +489,7 @@
   }
 
   function start() {
-    if (!owner() || !open() || room.busy) throw new Error("Only the lobby owner can start a game.");
+    if (!owner() || !open() || room.busy || content.busy) throw new Error("Wait for content synchronization; only the lobby owner can start.");
     const players = roster();
     if (players.some((p) => !p.connected)) throw new Error("Reconnect or remove disconnected players before starting.");
     settings = readSettings();
@@ -463,7 +515,7 @@
     reset();
     solo = false;
     room.host($("name").value);
-    return relay?.create();
+    return relay?.create(passwords.host());
   }, event.currentTarget));
   $("join-menu").addEventListener("click", () => {
     joining = true;
@@ -484,7 +536,7 @@
       received = { epoch: 0, serial: 0 };
       $("answer-area").hidden = true;
       if (relay) {
-        await relay.join($("room-code-input").value, $("guest-name").value);
+        await relay.join($("room-code-input").value, $("guest-name").value, passwords.join());
         return;
       }
       const answer = await room.join($("guest-name").value, $("invite-input").value);
@@ -531,8 +583,11 @@
       catch (cause) { pending = false; throw cause; }
     });
   });
-  $("transfer-host").addEventListener("click", () => run(() => room.transferHost($("successor").value)));
-  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(), event.currentTarget));
+  $("transfer-host").addEventListener("click", () => run(() => {
+    if (content.busy) throw new Error("Wait for content synchronization before transferring host.");
+    room.transferHost($("successor").value);
+  }));
+  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(passwords.host()), event.currentTarget));
   $("relay-copy").addEventListener("click", () => run(() => navigator.clipboard.writeText(relay.shareUrl())));
   $("leave").addEventListener("click", () => run(async () => {
     if (!solo && room.role === "host" && room.roster.length > 1

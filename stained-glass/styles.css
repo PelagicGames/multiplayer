@@ -29,6 +29,8 @@ a { color: #3f568a; }
 .image-panel { text-align: center; background: #263441; color: #fff; padding: 0.6rem; }
 canvas { display: block; max-width: 100%; width: auto; max-height: 58vh; height: auto; margin: auto; border-radius: 0.5rem; }
 label { display: block; font-weight: bold; margin: 0.75rem 0 0.4rem; }
+input[type="checkbox"] { width: auto; display: inline-block; }
+fieldset { min-width: 0; }
 input, select, textarea, button { font: inherit; }
 input, select, textarea {
   width: 100%; min-width: 0; padding: 0.7rem; color: var(--ink); background: #fff;

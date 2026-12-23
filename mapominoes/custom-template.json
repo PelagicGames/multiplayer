@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "game": "mapominoes",
+  "name": "My imaginary island",
+  "regions": [
+    {"id": "north", "name": "Northern Hills", "aliases": ["The north"], "borders": ["central"], "position": [0.5, 0.2]},
+    {"id": "central", "name": "Central Valley", "aliases": ["The valley"], "borders": ["north", "south"], "position": [0.5, 0.5]},
+    {"id": "south", "name": "Southern Coast", "aliases": ["The coast"], "borders": ["central"], "position": [0.5, 0.8]}
+  ],
+  "map": {"type": "image", "src": "island.png"}
+}

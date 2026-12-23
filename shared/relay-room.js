@@ -85,20 +85,20 @@
     }
 
     // Hosts call room.host() first; reopening keeps the current PeerRoom and its players.
-    async create() {
+    async create(password = "") {
       if (this.room.role !== "host") throw new Error("Create the lobby before opening a relay room.");
-      await this.connect({ action: "create" });
+      await this.connect({ action: "create", password });
     }
 
-    async join(code, name) {
+    async join(code, name, password = "") {
       if (!String(name || "").trim()) throw new Error("Enter your name.");
       this.name = name;
       const roomCode = String(code || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
       if (!roomPattern.test(roomCode)) throw new Error("Enter the eight-character room code from the host.");
-      await this.connect({ action: "join", roomCode });
+      await this.connect({ action: "join", roomCode, password });
     }
 
-    async connect({ action, roomCode }) {
+    async connect({ action, roomCode, password }) {
       this.disconnect();
       const attempt = this.attempt = new AbortController();
       const { signal } = attempt;
@@ -110,7 +110,7 @@
         signal.throwIfAborted();
         await new Promise((resolve, reject) => {
           const socket = window.io(this.url, { autoConnect: false,
-            auth: { gameId: this.room.gameId, action, ...(roomCode ? { roomCode } : {}), ticket } });
+            auth: { gameId: this.room.gameId, action, ...(roomCode ? { roomCode } : {}), ticket, password } });
           this.socket = socket;
           this.listen(socket);
           const abort = () => { clearTimeout(timer); reject(signal.reason); };
@@ -122,7 +122,8 @@
           };
           const timer = setTimeout(() => finish(new Error("The relay server did not respond. Try again.")), 15000);
           signal.addEventListener("abort", abort, { once: true });
-          socket.once("welcome", () => finish());
+          socket.once("welcome", (welcome) => finish(action === "create" && password && welcome.passwordProtected !== true
+            ? new Error("The signaling server must be updated before it can create password-protected rooms.") : undefined));
           socket.once("connect_error", (error) => { if (!this.session) finish(error); });
           socket.connect();
         });
@@ -139,6 +140,7 @@
     listen(socket) {
       socket.on("welcome", (welcome) => {
         if (socket !== this.socket) return;
+        if (socket.auth?.action === "create" && socket.auth.password && welcome.passwordProtected !== true) return;
         this.session = { peerId: welcome.peerId, code: welcome.code };
         this.code = welcome.code;
         socket.auth = { gameId: welcome.gameId, action: "resume", roomCode: welcome.code, resumeToken: welcome.resumeToken };

@@ -19,7 +19,9 @@ const defaults = {
   maxRoomsPerIp: 5, maxPeersPerIp: 20, maxConnectionsPerIp: 40,
   globalHandshakesPerMinute: 1200, messagesPerIpPerMinute: 600,
   messagesPerGamePerMinute: 3000, globalMessagesPerMinute: 6000,
-  blocklistReloadMs: 5000, monitorMs: 60000, rejectionLogsPerMinute: 60
+  blocklistReloadMs: 5000, monitorMs: 60000, rejectionLogsPerMinute: 60,
+  admissionsPerIpPerMinute: 12, failedJoinsBeforeBlock: 5, joinBlockMs: 10 * 60 * 1000,
+  maxPasswordJobs: 4
 };
 const object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const loopback = (ip) => ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(ip);
@@ -155,6 +157,8 @@ function createSignalingServer({
   const tokens = new Map();
   const usedTickets = new Map();
   const ipRates = new Map();
+  const joinRates = new Map();
+  let passwordJobs = 0;
   const gameCounts = new Map([...keys.keys()].map((id) => [id, { rooms: 0, peers: 0 }]));
   const window = () => ({ count: 0, expiresAt: 0 });
   const gameMessages = new Map([...keys.keys()].map((id) => [id, window()]));
@@ -329,6 +333,69 @@ function createSignalingServer({
     }
     for (const [id, expiresAt] of usedTickets) if (expiresAt <= time) usedTickets.delete(id);
     for (const [ip, rate] of ipRates) if (rate.expiresAt <= time) ipRates.delete(ip);
+    for (const [ip, rate] of joinRates) if (rate.expiresAt <= time && rate.blockedUntil <= time) joinRates.delete(ip);
+  }
+  function admissionRate(ip) {
+    let rate = joinRates.get(ip);
+    if (!rate) {
+      if (joinRates.size >= limits.maxTrackedIps) refuse("capacity", "The admission limiter is at capacity.");
+      rate = { count: 0, failures: 0, expiresAt: now() + 60000, blockedUntil: 0 };
+      joinRates.set(ip, rate);
+    }
+    if (rate.blockedUntil > now()) refuse("rate_limited", "Too many failed joins. Try again later.");
+    if (rate.expiresAt <= now()) Object.assign(rate, { count: 0, failures: 0, expiresAt: now() + 60000 });
+    if (++rate.count > limits.admissionsPerIpPerMinute) refuse("rate_limited", "Too many room admission attempts. Try again later.");
+    return rate;
+  }
+  function failedJoin(rate) {
+    recordFailedJoin(rate);
+    refuse("unauthorized", "The room code or password is incorrect, or the room has expired.");
+  }
+  function recordFailedJoin(rate) {
+    if (++rate.failures >= limits.failedJoinsBeforeBlock) rate.blockedUntil = now() + limits.joinBlockMs;
+  }
+  async function passwordHash(password, salt) {
+    if (passwordJobs >= limits.maxPasswordJobs) refuse("capacity", "Room admission is busy. Try again shortly.");
+    passwordJobs += 1;
+    try {
+      return await new Promise((resolve, reject) => crypto.scrypt(password, salt, 32, (error, hash) => error ? reject(error) : resolve(hash)));
+    } finally { passwordJobs -= 1; }
+  }
+  async function authorizePassword(socket) {
+    const ip = clientIp(socket.request);
+    socket.data.ip = ip;
+    allowIp(ip);
+    const auth = socket.handshake.auth;
+    if (!object(auth) || !keys.has(auth.gameId) || !["create", "join"].includes(auth.action)) return;
+    sweep();
+    const rate = admissionRate(ip);
+    const password = auth.password === undefined ? "" : auth.password;
+    if (typeof password !== "string" || password.length > 128
+      || (auth.action === "create" && password.length > 0 && password.length < 8)) {
+      refuse("invalid_request", "Room passwords must contain 8-128 characters when enabled.");
+    }
+    // Validate tickets before spending password-derivation CPU; reserve consumes them atomically later.
+    try {
+      verifyAdmissionTicket({ ticket: auth.ticket, key: keys.get(auth.gameId), gameId: auth.gameId,
+        action: auth.action, roomCode: auth.roomCode, now: now() });
+    } catch { refuse("unauthorized", "Invalid or expired admission ticket."); }
+    if (auth.action === "create") {
+      if (password) {
+        const salt = crypto.randomBytes(16);
+        socket.data.roomPassword = { salt, hash: await passwordHash(password, salt) };
+      }
+    } else {
+      const room = rooms.get(`room:${auth.gameId}:${auth.roomCode}`);
+      if (!room) {
+        recordFailedJoin(rate);
+        return;
+      }
+      if (room.password) {
+        const hash = await passwordHash(password, room.password.salt);
+        if (!crypto.timingSafeEqual(hash, room.password.hash)) failedJoin(rate);
+      }
+      socket.data.passwordRoom = room;
+    }
   }
   function useTicket(auth) {
     let ticket;
@@ -393,6 +460,9 @@ function createSignalingServer({
       totals.resumes += 1;
       return;
     }
+    if (auth.action === "join" && socket.data.passwordRoom !== room) {
+      refuse("unauthorized", "The room changed while joining. Try again.");
+    }
     capacity(auth.gameId, room, ip);
     if (!room && (rooms.size >= limits.maxRooms || gameCounts.get(auth.gameId).rooms >= limits.maxRoomsPerGame)) {
       refuse("capacity", "This game is at its room capacity.");
@@ -405,7 +475,7 @@ function createSignalingServer({
       const code = newCode(auth.gameId);
       const name = `room:${auth.gameId}:${code}`;
       room = { gameId: auth.gameId, code, name, creatorIp: ip,
-        lastActivity: now(), emptySince: now(), peers: new Map() };
+        lastActivity: now(), emptySince: now(), peers: new Map(), password: socket.data.roomPassword };
       rooms.set(name, room);
       gameCounts.get(auth.gameId).rooms += 1;
     }
@@ -447,11 +517,13 @@ function createSignalingServer({
         // The anonymous issuer shares the handshake budget and blocklist with Socket.IO admission.
         if (!development && !origin) refuse("origin_denied", "Origin required.");
         chargeIp(request, ip);
+        if (joinRates.get(ip)?.blockedUntil > now()) refuse("rate_limited", "Too many failed joins. Try again later.");
         const body = await readJson(request);
         if (!keys.has(body.gameId)) refuse("unauthorized", "Unknown game.");
         allowGame(body.gameId);
         if (body.action === "join" && typeof body.roomCode === "string" && roomPattern.test(body.roomCode)
           && !rooms.has(`room:${body.gameId}:${body.roomCode}`)) {
+          recordFailedJoin(admissionRate(ip));
           refuse("room_missing", "That room does not exist or has expired. Check the code with the host.");
         }
         let ticket;
@@ -518,14 +590,19 @@ function createSignalingServer({
     return { ip: socket.data.ip || normalizeIp(socket.request.socket.remoteAddress),
       ...(keys.has(gameId) ? { gameId } : {}) };
   }
-  io.use((socket, next) => {
-    try { reserve(socket); next(); }
+  io.use(async (socket, next) => {
+    try {
+      await authorizePassword(socket);
+      if (socket.conn.readyState !== "open") refuse("invalid_request", "Connection closed during room admission.");
+      reserve(socket);
+      next();
+    }
     catch (cause) {
       const body = failure(cause, socketContext(socket));
       const error = new Error(body.error);
       error.data = { code: body.code };
       next(error);
-    }
+    } finally { if (object(socket.handshake.auth)) delete socket.handshake.auth.password; }
   });
 
   function session(socket) {
@@ -577,6 +654,7 @@ function createSignalingServer({
     socket.join(room.name);
     updateEmpty(room);
     socket.emit("welcome", { ...publicRoom(room), peerId: peer.id, resumeToken: socket.data.resumeToken,
+      passwordProtected: Boolean(room.password),
       heartbeatMs: limits.heartbeatMs, sessionTimeoutMs: limits.sessionTimeoutMs, ...turnSettings(peer) });
     delete socket.data.resumeToken;
     broadcast(room);
@@ -735,7 +813,10 @@ function environmentConfig(env = process.env, development = false) {
     messagesPerGamePerMinute: "SIGNAL_MESSAGES_PER_GAME_PER_MINUTE",
     globalMessagesPerMinute: "SIGNAL_GLOBAL_MESSAGES_PER_MINUTE",
     monitorMs: "SIGNAL_MONITOR_MS", blocklistReloadMs: "SIGNAL_BLOCKLIST_RELOAD_MS",
-    rejectionLogsPerMinute: "SIGNAL_REJECTION_LOGS_PER_MINUTE"
+    rejectionLogsPerMinute: "SIGNAL_REJECTION_LOGS_PER_MINUTE",
+    admissionsPerIpPerMinute: "SIGNAL_ADMISSIONS_PER_IP_PER_MINUTE",
+    failedJoinsBeforeBlock: "SIGNAL_FAILED_JOINS_BEFORE_BLOCK", joinBlockMs: "SIGNAL_JOIN_BLOCK_MS",
+    maxPasswordJobs: "SIGNAL_MAX_PASSWORD_JOBS"
   })) if (env[name] !== undefined) limits[key] = integer(name);
   if (![undefined, "true", "false"].includes(env.SIGNAL_PUBLIC_TICKETS)) throw new Error("SIGNAL_PUBLIC_TICKETS must be true or false.");
   return { admissionKeys, development, host, port, limits, blocklistFile: env.SIGNAL_BLOCKLIST_FILE,

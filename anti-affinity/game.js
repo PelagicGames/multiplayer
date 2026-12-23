@@ -2,7 +2,7 @@
 (() => {
   "use strict";
   const rules = window.AntiAffinityRules;
-  const bank = window.AntiAffinityQuestions;
+  let bank = window.AntiAffinityQuestions;
   const $ = (id) => document.getElementById(id);
   const screens = ["menu", "host", "join", "question", "room"];
   let game = null;
@@ -49,11 +49,30 @@
     onStatus: render,
     onError: error
   });
+  let contentPicker;
+  const content = window.PackSession.forRoom({
+    room, game: "anti-affinity",
+    install(prepared) {
+      bank = prepared.config ? prepared.config.questions : window.AntiAffinityQuestions;
+      game = null;
+      visible = null;
+    },
+    onChange() { contentPicker?.render(); render(); },
+    onError: error
+  });
+  contentPicker = window.PackPicker.create({
+    parent: $("host-tools"), game: "anti-affinity", label: "Question set", session: content,
+    canEdit: () => room.role === "host" && lobbyOpen() && !room.busy,
+    changed: publish, onError: error
+  });
 
   // Opened with ?relay: room codes through the signaling service replace manual invite codes.
   let relay = null;
   try { relay = window.RelayRoom?.fromPage({ room, onChange: render, onError: error }) || null; }
   catch (cause) { error(cause); }
+  const passwords = window.RoomPasswords.create({
+    hostParent: $("host-form"), joinParent: $("relay-join"), enabled: Boolean(relay)
+  });
   const relayStates = {
     idle: "Not connected to the relay.", connecting: "Connecting to the relay…",
     connected: "Relay connected.", reconnecting: "Relay connection interrupted; retrying…",
@@ -248,7 +267,7 @@
     $("next-round").hidden = !revealed || room.role !== "host";
     $("next-round").disabled = room.busy;
     $("start-game").textContent = over ? "Start new game" : "Start game";
-    $("start-game").disabled = room.busy || room.roster.length < 3
+    $("start-game").disabled = room.busy || content.busy || room.roster.length < 3
       || room.roster.some((player) => !player.connected);
     $("create-invite").disabled = room.busy || inviteBusy;
     $("reconnect-invite").disabled = room.busy || inviteBusy;
@@ -302,6 +321,7 @@
   }
 
   function render() {
+    contentPicker?.render();
     renderRelay();
     $("reconnect-tools").hidden = room.role !== "guest" || room.online;
     $("active-invite-tools").hidden = relay || room.role !== "host" || !visible || visible.phase === "over";
@@ -337,7 +357,7 @@
       serial = 0;
       received = { epoch: 0, serial: 0 };
       room.host($("host-name").value);
-      return relay?.create();
+      return relay?.create(passwords.host());
     }, event.submitter);
   });
   $("join-form").addEventListener("submit", (event) => {
@@ -347,7 +367,7 @@
       received = { epoch: 0, serial: 0 };
       if (!room.role) visible = null;
       if (relay) {
-        try { await relay.join($("room-code-input").value, $("guest-name").value); }
+        try { await relay.join($("room-code-input").value, $("guest-name").value, passwords.join()); }
         catch (cause) { joining = false; throw cause; }
         return;
       }
@@ -378,7 +398,7 @@
     publish();
   }));
   $("start-game").addEventListener("click", () => run(() => {
-    if (room.role !== "host" || room.busy || !lobbyOpen()) throw new Error("Only the lobby host can start a game.");
+    if (room.role !== "host" || room.busy || content.busy || !lobbyOpen()) throw new Error("Only the lobby host can start a game after content is synchronized.");
     if (room.roster.some((player) => !player.connected)) throw new Error("Reconnect or remove disconnected players before starting a new game.");
     game = { ...rules.startGame(room.roster, seconds), id: crypto.randomUUID() };
     room.cancelInvites();
@@ -401,7 +421,10 @@
       room.sendApp({ kind: "select", gameId: visible.id, round: visible.round, choice: Number(selected.value), lock: true });
     });
   });
-  $("transfer-host").addEventListener("click", () => run(() => room.transferHost($("successor").value)));
+  $("transfer-host").addEventListener("click", () => run(() => {
+    if (content.busy) throw new Error("Wait for content synchronization before transferring host.");
+    room.transferHost($("successor").value);
+  }));
   document.querySelectorAll(".leave").forEach((button) => button.addEventListener("click", () => run(async () => {
     if (room.role === "host" && room.roster.length > 1
       && !confirm("Leaving as host closes the room for everyone. Transfer hosting in the lobby first to keep the room open. Leave anyway?")) return;
@@ -416,7 +439,7 @@
   })));
   $("reconnect").addEventListener("click", () => {
     if (relay) {
-      run(() => relay.join($("rejoin-code").value, room.name));
+      run(() => relay.join($("rejoin-code").value, room.name, passwords.join()));
       return;
     }
     joining = true;
@@ -434,7 +457,7 @@
     await navigator.clipboard.writeText(field.value);
     $("connection-status").textContent = "Code copied.";
   })));
-  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(), event.currentTarget));
+  $("relay-reopen").addEventListener("click", (event) => run(() => relay.create(passwords.host()), event.currentTarget));
   $("relay-copy").addEventListener("click", () => run(async () => {
     const link = relay.shareUrl();
     if (!navigator.clipboard) throw new Error(`Clipboard access is unavailable. Share this link: ${link}`);
